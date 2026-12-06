@@ -173,8 +173,10 @@ def label(request: InferenceRequest, rng: random.Random | None = None) -> Infere
 # ---------------------------------------------------------------------------
 
 
-def make_example(rng: random.Random, dominant: str | None = None) -> dict[str, str]:
-    """Generate one labelled example.
+def make_labelled_request(
+    rng: random.Random, dominant: str | None = None
+) -> tuple[InferenceRequest, InferenceResponse, str]:
+    """Generate one (request, gold response, dominant stat) triple.
 
     dominant — if given, fixes which stat is high; otherwise chosen randomly.
 
@@ -204,6 +206,12 @@ def make_example(rng: random.Random, dominant: str | None = None) -> dict[str, s
 
     request = InferenceRequest(scene=scene, pet_stats=stats)
     response = label(request, rng=rng)
+    return request, response, dominant
+
+
+def make_example(rng: random.Random, dominant: str | None = None) -> dict[str, str]:
+    """Generate one labelled prompt/completion example for the causal-LM pipeline."""
+    request, response, dominant = make_labelled_request(rng, dominant)
     # Build completion with stat first so the model reasons about the dominant
     # stat before committing to an action (chain-of-thought lite).
     comp = {"stat": dominant, **json.loads(response.model_dump_json(exclude_none=True))}
