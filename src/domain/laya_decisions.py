@@ -3,7 +3,13 @@
 Laya is a non-autoregressive decision model: it takes a state and typed questions and
 returns a probability for each option. The pet's brain is one question, ``action``, whose
 options are the actions available in the scene. Rows follow the ``laya.train.finetune``
-JSONL layout: ``{"state": ..., "questions": ..., "gold": ...}``.
+JSONL layout ``{"state": ..., "questions": ..., "gold": ...}``.
+
+The labeller picks one action at random from an equivalence group (EAT/DRINK, PLAY/FETCH,
+SOCIAL/FOLLOW) and IDLE/EXPLORE is decided by tick parity, which the state does not carry.
+A hard label would make the best possible exact-match accuracy about 77%, so each row's gold
+is a probability distribution over its group instead. Accuracy is then scored as "the top
+option is in the group".
 
 Pure domain logic, no I/O except ``write_laya_jsonl``.
 """
@@ -69,14 +75,28 @@ def question_for(request: InferenceRequest) -> dict[str, Any]:
     }
 
 
-def to_laya_row(request: InferenceRequest, gold: Action) -> dict[str, Any]:
-    """Build one Laya training row. Raises ValueError if the gold action is not available."""
-    if gold not in available_actions(request):
+def to_laya_row(
+    request: InferenceRequest, gold: Action, group: Iterable[Action] | None = None
+) -> dict[str, Any]:
+    """Build one Laya training row.
+
+    ``group`` is the set of actions the labeller could equally have chosen for this request
+    (it must contain ``gold``). Gold is spread uniformly over the group members that are
+    available in the scene. Without a group the row is a hard one-hot label.
+    Raises ValueError if the gold action is not available.
+    """
+    available = set(available_actions(request))
+    if gold not in available:
         raise ValueError(f"gold action {gold.value} is not available in this scene")
+    members = {gold} if group is None else set(group)
+    if gold not in members:
+        raise ValueError("group must contain the gold action")
+    members = sorted((a for a in members if a in available), key=lambda a: a.value)
+    share = 1.0 / len(members)
     return {
         "state": state_from_request(request),
         "questions": question_for(request),
-        "gold": gold.value,
+        "gold": {QUESTION_ID: {"probabilities": {a.value: share for a in members}}},
     }
 
 

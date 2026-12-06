@@ -209,6 +209,18 @@ def make_labelled_request(
     return request, response, dominant
 
 
+def label_group(response: InferenceResponse, dominant: str) -> frozenset[Action]:
+    """The actions the labeller could equally have chosen for this example.
+
+    IDLE/EXPLORE is decided by tick parity, which the state does not carry, so both count.
+    A stat with two equivalent actions (EAT/DRINK etc.) counts both when the label is one of them.
+    """
+    if response.action in (Action.IDLE, Action.EXPLORE):
+        return frozenset({Action.IDLE, Action.EXPLORE})
+    group = frozenset(_STAT_TO_ACTIONS[dominant])
+    return group if response.action in group else frozenset({response.action})
+
+
 def make_example(rng: random.Random, dominant: str | None = None) -> dict[str, str]:
     """Generate one labelled prompt/completion example for the causal-LM pipeline."""
     request, response, dominant = make_labelled_request(rng, dominant)

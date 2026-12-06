@@ -18,7 +18,7 @@ from domain.laya_decisions import (
 )
 from domain.models import InferenceRequest, PetStats, SceneData, SceneObject
 from domain.pet_actions import available_actions
-from domain.train.dataset import make_labelled_request
+from domain.train.dataset import label_group, make_labelled_request
 
 
 def _request(objects: list[SceneObject], tick: int = 0) -> InferenceRequest:
@@ -62,12 +62,32 @@ def test_state_objects_are_sorted_nearest_first() -> None:
     assert state["stats"]["hunger"] == pytest.approx(0.9)
 
 
-def test_to_laya_row_has_state_questions_and_gold() -> None:
+def test_to_laya_row_without_group_is_one_hot() -> None:
     req = _request([SceneObject(id="b1", type="bowl", distance=1.0)])
     row = to_laya_row(req, Action.EAT)
-    assert row["gold"] == "EAT"
+    assert row["gold"] == {QUESTION_ID: {"probabilities": {"EAT": 1.0}}}
     assert set(row) == {"state", "questions", "gold"}
-    assert "EAT" in row["questions"][QUESTION_ID]["criteria"]
+
+
+def test_to_laya_row_spreads_gold_over_available_group_members() -> None:
+    req = _request([SceneObject(id="b1", type="bowl", distance=1.0)])
+    row = to_laya_row(req, Action.EAT, group={Action.EAT, Action.DRINK})
+    assert row["gold"][QUESTION_ID]["probabilities"] == pytest.approx({"DRINK": 0.5, "EAT": 0.5})
+
+
+def test_to_laya_row_group_must_contain_gold() -> None:
+    req = _request([SceneObject(id="b1", type="bowl", distance=1.0)])
+    with pytest.raises(ValueError, match="must contain"):
+        to_laya_row(req, Action.EAT, group={Action.DRINK})
+
+
+def test_label_group_covers_equivalents_and_fallbacks() -> None:
+    from domain.models import InferenceResponse
+
+    assert label_group(InferenceResponse(action=Action.EAT), "hunger") == {Action.EAT, Action.DRINK}
+    assert label_group(InferenceResponse(action=Action.FETCH), "boredom") == {Action.PLAY, Action.FETCH}
+    assert label_group(InferenceResponse(action=Action.IDLE), "hunger") == {Action.IDLE, Action.EXPLORE}
+    assert label_group(InferenceResponse(action=Action.TOILET), "toilet") == {Action.TOILET}
 
 
 def test_to_laya_row_rejects_unavailable_gold() -> None:
@@ -78,9 +98,11 @@ def test_to_laya_row_rejects_unavailable_gold() -> None:
 def test_generated_rows_are_always_valid() -> None:
     rng = random.Random(7)
     for _ in range(300):
-        request, response, _ = make_labelled_request(rng)
-        row = to_laya_row(request, response.action)
-        assert row["gold"] in row["questions"][QUESTION_ID]["criteria"]
+        request, response, dom = make_labelled_request(rng)
+        row = to_laya_row(request, response.action, group=label_group(response, dom))
+        probs = row["gold"][QUESTION_ID]["probabilities"]
+        assert set(probs) <= set(row["questions"][QUESTION_ID]["criteria"])
+        assert sum(probs.values()) == pytest.approx(1.0)
 
 
 def test_write_laya_jsonl_round_trips(tmp_path) -> None:
