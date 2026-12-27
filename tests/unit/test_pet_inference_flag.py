@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import os
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
@@ -177,3 +177,58 @@ def _pet_request():
         scene=SceneData(objects=[], tick=0),
         pet_stats=PetStats(hunger=0.9, boredom=0.1, social=0.1, toilet=0.1, tiredness=0.1),
     )
+
+
+# --- real lifespan startup ----------------------------------------------------
+
+
+def _startup_env(monkeypatch, tmp_path) -> None:
+    """Environment the real lifespan needs: a temp SQLite DB, no S3, mock pods, auth disabled."""
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'startup.db'}")
+    monkeypatch.setenv("K8S_MOCK", "true")
+    monkeypatch.setenv("AUTH_DISABLED", "true")
+    monkeypatch.setenv("MODEL_PATH", str(tmp_path / "model.gguf"))
+    monkeypatch.delenv("AWS_S3_BUCKET", raising=False)
+    monkeypatch.delenv("MODEL_S3_KEY", raising=False)
+
+
+def test_lifespan_with_flag_off_serves_infer_from_smollm(monkeypatch, tmp_path) -> None:
+    """Starting the real app with the flag unset: SmolLM is loaded and /infer answers from it."""
+    _startup_env(monkeypatch, tmp_path)
+    smollm_cls = MagicMock()
+    smollm_cls.return_value.infer.return_value = InferenceResponse(action=Action.DRINK)
+    laya_spy = MagicMock(side_effect=build_laya_adapter)
+
+    with patch("adapters.inference.LlamaCppInferenceAdapter", smollm_cls), patch(
+        "interactors.api.pet_inference.build_laya_adapter", laya_spy
+    ):
+        with TestClient(app) as client:
+            resp = client.post("/infer", json=BODY, headers=HEADERS)
+
+    smollm_cls.assert_called_once_with(model_path=str(tmp_path / "model.gguf"))
+    laya_spy.assert_not_called()
+    assert resp.status_code == 200
+    assert resp.json()["action"] == "DRINK"
+
+
+def test_lifespan_with_flag_on_serves_infer_from_laya(monkeypatch, tmp_path) -> None:
+    _startup_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("LAYA_INFERENCE_ENABLED", "true")
+    monkeypatch.setenv("LAYA_INFERENCE_URL", LAYA_URL)
+    smollm_cls = MagicMock()
+    laya_spy = MagicMock(side_effect=build_laya_adapter)
+    real_client = httpx.Client(transport=httpx.MockTransport(_eat_reply))
+
+    def laya_with_mock_transport(env):
+        return LayaInferenceAdapter(env["LAYA_INFERENCE_URL"], client=real_client)
+
+    laya_spy.side_effect = laya_with_mock_transport
+    with patch("adapters.inference.LlamaCppInferenceAdapter", smollm_cls), patch(
+        "interactors.api.pet_inference.build_laya_adapter", laya_spy
+    ):
+        with TestClient(app) as client:
+            resp = client.post("/infer", json=BODY, headers=HEADERS)
+
+    smollm_cls.assert_not_called()
+    laya_spy.assert_called_once()
+    assert resp.json()["action"] == "EAT"
