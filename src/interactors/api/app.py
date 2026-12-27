@@ -96,8 +96,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     inference_disabled = os.getenv("INFERENCE_DISABLED", "false").lower() == "true"
 
+    from interactors.api.pet_inference import build_laya_adapter, laya_inference_enabled
+
     if inference_disabled:
         log.info("INFERENCE_DISABLED=true — skipping local model download and inference adapter")
+    elif laya_inference_enabled(os.environ):
+        configure(build_laya_adapter(os.environ))
+        log.info("LAYA_INFERENCE_ENABLED=true — /infer served by Laya at %s", os.getenv("LAYA_INFERENCE_URL", ""))
     else:
         from adapters.storage import download_model
         from adapters.database.uow import SQLAlchemyUnitOfWork
