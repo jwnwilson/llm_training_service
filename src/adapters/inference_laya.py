@@ -10,6 +10,7 @@ adapters do.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 import httpx
@@ -72,3 +73,17 @@ class LayaInferenceAdapter(InferencePort):
             target_object_id=_nearest_target(request, action),
             confidence=round(confidence, 4),
         )
+
+
+def systemone_action_probabilities(client: httpx.Client, base_url: str, row: Mapping[str, Any]) -> dict[str, float]:
+    """Per-option probabilities for the ``action`` question of one Laya eval row.
+
+    Unlike ``LayaInferenceAdapter.infer`` this raises on failure: an eval must not fall back to
+    IDLE, or a broken server would score as a model.
+    """
+    resp = client.post(
+        f"{base_url.rstrip('/')}/v1/systemone",
+        json={"state": row["state"], "questions": row["questions"]},
+    )
+    resp.raise_for_status()
+    return dict(resp.json()["answers"][QUESTION_ID]["probabilities"])

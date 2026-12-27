@@ -10,11 +10,14 @@ from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 import pytest
+from temporalio import activity
+from temporalio.client import WorkflowFailureError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
 from interactors.temporal.activities import (
     EvalConfig,
+    LayaEvalConfig,
     configure_storage,
     evaluate_activity,
     export_activity,
@@ -30,12 +33,14 @@ from interactors.temporal.workflows import (
     EvaluateWorkflow,
     EvaluateWorkflowConfig,
     ExperimentConfig,
+    ExportWorkflow,
+    ExportWorkflowConfig,
     PipelineResult,
     TrainingPipelineWorkflow,
 )
 
 
-def _dry_run_patches(eval_passes: bool = True):
+def _dry_run_patches(eval_passes: bool = True, k8s: MagicMock | None = None):
     """Return a list of patches that stub every domain I/O call."""
 
     def fake_evaluate(path, infer_fn):
@@ -48,7 +53,7 @@ def _dry_run_patches(eval_passes: bool = True):
         return key if key.endswith(".gz") else key + ".gz"
 
     # Mock k8s adapter used by export_activity (remote_backend is always "k8s").
-    mock_k8s = MagicMock()
+    mock_k8s = k8s if k8s is not None else MagicMock()
     mock_k8s.submit.return_value = "fake-export-run-id"
     mock_k8s.status.return_value = "done"
 
@@ -515,3 +520,164 @@ async def test_training_pipeline_workflow_cancelled_marks_run_cancelled():
     call_args = mock_store.fail_run.call_args
     assert call_args.args[0] == "run-cancel-456"
     assert call_args.args[2] == RunStatus.CANCELLED
+
+
+# ---------------------------------------------------------------------------
+# Laya export gate covers both export paths (ROS-60)
+# ---------------------------------------------------------------------------
+
+_LAYA_EVAL_PASS = '{"group_accuracy": 0.9, "ece": 0.1, "n_rows": 10}'
+_LAYA_EVAL_FAIL = '{"group_accuracy": 0.5, "ece": 0.1, "n_rows": 10}'
+
+
+def _laya_storage(laya_eval: str) -> MagicMock:
+    """Mock storage whose laya_eval.json holds ``laya_eval``; every other key reads empty."""
+    storage = _configure_mock_storage()
+    storage.read_text.side_effect = lambda key, **_: laya_eval if key.endswith("laya_eval.json") else ""
+    return storage
+
+
+_EXPORT_ACTIVITIES = [export_activity, update_run_status_activity, fail_run_activity]
+
+
+def _k8s() -> MagicMock:
+    k8s = MagicMock()
+    k8s.submit.return_value = "fake-export-run-id"
+    k8s.status.return_value = "done"
+    return k8s
+
+
+def _recording_laya_eval(calls: list):
+    """Stand-in for laya_eval_activity: records the call; the storage mock supplies the file."""
+
+    @activity.defn(name="laya_eval_activity")
+    async def fake_laya_eval(config: LayaEvalConfig) -> None:
+        calls.append(config.run_id)
+
+    return fake_laya_eval
+
+
+@pytest.mark.asyncio
+async def test_in_run_laya_export_runs_eval_then_exports_when_gate_passes():
+    _laya_storage(_LAYA_EVAL_PASS)
+    _configure_mock_run_store()
+    k8s = _k8s()
+    eval_calls: list[str] = []
+    activities = [a for a in _ACTIVITIES] + [_recording_laya_eval(eval_calls)]
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        async with Worker(env.client, task_queue="test-queue", workflows=[TrainingPipelineWorkflow], activities=activities):
+            patches = _dry_run_patches(eval_passes=True, k8s=k8s)
+            for p in patches:
+                p.start()
+            try:
+                result: PipelineResult = await env.client.execute_workflow(
+                    TrainingPipelineWorkflow.run,
+                    ExperimentConfig(
+                        experiment_name="laya-pass", run_id="r1", train_size=10, eval_size=5, epochs=1,
+                        model_kind="laya", eval_data="dataset/x/eval.jsonl",
+                    ),
+                    id="test-laya-in-run-pass",
+                    task_queue="test-queue",
+                )
+            finally:
+                for p in patches:
+                    p.stop()
+
+    assert eval_calls == ["r1"]
+    k8s.submit.assert_called_once()
+    assert result.gguf_path.path
+
+
+@pytest.mark.asyncio
+async def test_in_run_laya_export_is_blocked_when_gate_fails():
+    _laya_storage(_LAYA_EVAL_FAIL)
+    _configure_mock_run_store()
+    k8s = _k8s()
+    eval_calls: list[str] = []
+    activities = [a for a in _ACTIVITIES] + [_recording_laya_eval(eval_calls)]
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        async with Worker(env.client, task_queue="test-queue", workflows=[TrainingPipelineWorkflow], activities=activities):
+            patches = _dry_run_patches(eval_passes=True, k8s=k8s)
+            for p in patches:
+                p.start()
+            try:
+                with pytest.raises(WorkflowFailureError):
+                    await env.client.execute_workflow(
+                        TrainingPipelineWorkflow.run,
+                        ExperimentConfig(
+                            experiment_name="laya-fail", run_id="r2", train_size=10, eval_size=5, epochs=1,
+                            model_kind="laya", eval_data="dataset/x/eval.jsonl",
+                        ),
+                        id="test-laya-in-run-fail",
+                        task_queue="test-queue",
+                    )
+            finally:
+                for p in patches:
+                    p.stop()
+
+    assert eval_calls == ["r2"]
+    k8s.submit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_in_run_smollm_export_skips_laya_eval_and_gate():
+    storage = _laya_storage("")
+    _configure_mock_run_store()
+    k8s = _k8s()
+    eval_calls: list[str] = []
+    activities = [a for a in _ACTIVITIES] + [_recording_laya_eval(eval_calls)]
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        async with Worker(env.client, task_queue="test-queue", workflows=[TrainingPipelineWorkflow], activities=activities):
+            patches = _dry_run_patches(eval_passes=True, k8s=k8s)
+            for p in patches:
+                p.start()
+            try:
+                await env.client.execute_workflow(
+                    TrainingPipelineWorkflow.run,
+                    ExperimentConfig(experiment_name="smollm", run_id="r3", train_size=10, eval_size=5, epochs=1),
+                    id="test-smollm-in-run",
+                    task_queue="test-queue",
+                )
+            finally:
+                for p in patches:
+                    p.stop()
+
+    assert eval_calls == []
+    assert not any("laya_eval" in str(c) for c in storage.read_text.call_args_list)
+    k8s.submit.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_standalone_export_workflow_forwards_laya_gate_and_blocks_on_failure():
+    _laya_storage(_LAYA_EVAL_FAIL)
+    _configure_mock_run_store()
+    k8s = _k8s()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        async with Worker(env.client, task_queue="test-queue", workflows=[ExportWorkflow], activities=_EXPORT_ACTIVITIES):
+            with patch("interactors.temporal.activities._make_remote_adapter", return_value=k8s):
+                with pytest.raises(WorkflowFailureError):
+                    await env.client.execute_workflow(
+                        ExportWorkflow.run,
+                        ExportWorkflowConfig(run_id="r4", model_kind="laya", checkpoint_path="", gguf_output="m.gguf"),
+                        id="test-standalone-laya-fail",
+                        task_queue="test-queue",
+                    )
+    k8s.submit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_standalone_export_workflow_exports_when_laya_gate_passes():
+    _laya_storage(_LAYA_EVAL_PASS)
+    _configure_mock_run_store()
+    k8s = _k8s()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        async with Worker(env.client, task_queue="test-queue", workflows=[ExportWorkflow], activities=_EXPORT_ACTIVITIES):
+            with patch("interactors.temporal.activities._make_remote_adapter", return_value=k8s):
+                result = await env.client.execute_workflow(
+                    ExportWorkflow.run,
+                    ExportWorkflowConfig(run_id="r5", model_kind="laya", checkpoint_path="", gguf_output="m.gguf"),
+                    id="test-standalone-laya-pass",
+                    task_queue="test-queue",
+                )
+    k8s.submit.assert_called_once()
+    assert result.path

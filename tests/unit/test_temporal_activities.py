@@ -1241,21 +1241,17 @@ class TestAdapterSubmitRetryConfig:
 # export_activity — Laya export gate (ROS-60)
 # ---------------------------------------------------------------------------
 
-
-def _laya_storage(mock_storage, report: str = "", eval_json: str = "") -> None:
-    files = {
-        "workflow/r1/checkpoint/train_report.json": report,
-        "workflow/r1/checkpoint/laya_eval.json": eval_json,
-    }
-    mock_storage.read_text.side_effect = lambda key, **_: files.get(key, "")
+_LAYA_EVAL_KEY = "workflow/r1/checkpoint/laya_eval.json"
+_PASSING_EVAL = json.dumps({"group_accuracy": 0.9, "ece": 0.1, "n_rows": 10})
 
 
-_PASSING_REPORT = json.dumps({"after": {"ece": 0.1}})
+def _laya_storage(mock_storage, laya_eval: str = "") -> None:
+    mock_storage.read_text.side_effect = lambda key, **_: laya_eval if key == _LAYA_EVAL_KEY else ""
 
 
 @pytest.mark.asyncio
 async def test_laya_export_blocked_when_gate_fails(mock_storage):
-    _laya_storage(mock_storage, _PASSING_REPORT, json.dumps({"group_accuracy": 0.5}))
+    _laya_storage(mock_storage, json.dumps({"group_accuracy": 0.5, "ece": 0.1}))
     with patch("domain.train.export.export") as mock_export:
         with pytest.raises(ApplicationError, match="Laya gate not passed"):
             await ENV.run(
@@ -1272,10 +1268,10 @@ async def test_laya_export_blocked_when_gate_fails(mock_storage):
 
 
 @pytest.mark.asyncio
-async def test_laya_export_blocked_when_gate_inputs_missing(mock_storage):
-    _laya_storage(mock_storage, _PASSING_REPORT, "")  # no laya_eval.json
+async def test_laya_export_blocked_when_laya_eval_has_not_run(mock_storage):
+    _laya_storage(mock_storage, "")
     with patch("domain.train.export.export") as mock_export:
-        with pytest.raises(ApplicationError, match="laya_eval.json is missing"):
+        with pytest.raises(ApplicationError, match="Laya eval step has not run"):
             await ENV.run(
                 export_activity,
                 ExportConfig(gguf_output="x.gguf", pipeline_run_id="r1", model_kind="laya"),
@@ -1284,20 +1280,14 @@ async def test_laya_export_blocked_when_gate_inputs_missing(mock_storage):
 
 
 @pytest.mark.asyncio
-async def test_laya_export_blocked_on_malformed_gate_files(mock_storage):
-    _laya_storage(mock_storage, "{not json", json.dumps({"group_accuracy": 0.9}))
+async def test_laya_export_blocked_on_malformed_laya_eval(mock_storage):
+    _laya_storage(mock_storage, "{not json")
     with pytest.raises(ApplicationError, match="not valid JSON"):
-        await ENV.run(
-            export_activity,
-            ExportConfig(gguf_output="x.gguf", pipeline_run_id="r1", model_kind="laya"),
-        )
+        await ENV.run(export_activity, ExportConfig(gguf_output="x.gguf", pipeline_run_id="r1", model_kind="laya"))
 
-    _laya_storage(mock_storage, _PASSING_REPORT, json.dumps({"wrong": 1}))
-    with pytest.raises(ApplicationError, match="malformed"):
-        await ENV.run(
-            export_activity,
-            ExportConfig(gguf_output="x.gguf", pipeline_run_id="r1", model_kind="laya"),
-        )
+    _laya_storage(mock_storage, json.dumps({"group_accuracy": 0.9}))
+    with pytest.raises(ApplicationError, match="lacks group_accuracy or ece"):
+        await ENV.run(export_activity, ExportConfig(gguf_output="x.gguf", pipeline_run_id="r1", model_kind="laya"))
 
 
 @pytest.mark.asyncio
@@ -1308,7 +1298,7 @@ async def test_laya_export_blocked_without_run_id(mock_storage):
 
 @pytest.mark.asyncio
 async def test_laya_export_proceeds_when_gate_passes(mock_storage):
-    _laya_storage(mock_storage, _PASSING_REPORT, json.dumps({"group_accuracy": 0.86}))
+    _laya_storage(mock_storage, _PASSING_EVAL)
     with patch("domain.train.export.export") as mock_export:
         result = await ENV.run(
             export_activity,
@@ -1321,6 +1311,7 @@ async def test_laya_export_proceeds_when_gate_passes(mock_storage):
         )
     mock_export.assert_called_once()
     assert result.path == "model/runs/r1/pet.gguf.gz"
+    mock_storage.read_text.assert_called_with(_LAYA_EVAL_KEY)
 
 
 @pytest.mark.asyncio
@@ -1333,3 +1324,72 @@ async def test_smollm_export_does_not_read_laya_gate_inputs(mock_storage):
     mock_export.assert_called_once()
     mock_storage.read_text.assert_not_called()
     assert result.path == "model/runs/r1/pet.gguf.gz"
+
+
+# ---------------------------------------------------------------------------
+# laya_eval_activity — the Laya eval step writes laya_eval.json (ROS-60)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def laya_eval_env(mock_storage, monkeypatch):
+    """Storage holding a train_report.json and an eval file; LAYA_EVAL_URL set; predictions pass."""
+    monkeypatch.setenv("LAYA_EVAL_URL", "http://laya.test")
+    report = {"after": {"ece": 0.12}}
+    mock_storage.read_text.side_effect = lambda key, **_: json.dumps(report) if key.endswith("train_report.json") else ""
+
+    def download(key, dest):
+        Path(dest).write_text(json.dumps({"state": {}, "questions": {}, "gold": {"action": {"probabilities": {"EAT": 1.0}}}}) + "\n")
+
+    mock_storage.download.side_effect = download
+    uploads: dict = {}
+
+    def upload(local_path, key):
+        uploads["key"] = key
+        uploads["summary"] = json.loads(Path(local_path).read_text())
+
+    mock_storage.upload.side_effect = upload
+    uploads["mock"] = mock_storage
+    return uploads
+
+
+@pytest.mark.asyncio
+async def test_laya_eval_activity_writes_laya_eval_json_with_gate_keys(laya_eval_env):
+    from interactors.temporal.activities import LayaEvalConfig, laya_eval_activity
+
+    with patch("adapters.inference_laya.systemone_action_probabilities", return_value={"EAT": 0.9, "IDLE": 0.1}):
+        await ENV.run(laya_eval_activity, LayaEvalConfig(run_id="r1", eval_key="dataset/x/eval.jsonl"))
+
+    assert laya_eval_env["key"] == "workflow/r1/checkpoint/laya_eval.json"
+    summary = laya_eval_env["summary"]
+    assert set(summary) >= {"group_accuracy", "ece", "n_rows"}
+    assert summary["group_accuracy"] == 1.0
+    assert summary["ece"] == 0.12
+
+
+@pytest.mark.asyncio
+async def test_laya_eval_activity_requires_url_eval_key_and_report(laya_eval_env, monkeypatch):
+    from interactors.temporal.activities import LayaEvalConfig, laya_eval_activity
+
+    monkeypatch.delenv("LAYA_EVAL_URL")
+    with pytest.raises(ApplicationError, match="LAYA_EVAL_URL"):
+        await ENV.run(laya_eval_activity, LayaEvalConfig(run_id="r1", eval_key="k"))
+
+    monkeypatch.setenv("LAYA_EVAL_URL", "http://laya.test")
+    with pytest.raises(ApplicationError, match="no eval_key"):
+        await ENV.run(laya_eval_activity, LayaEvalConfig(run_id="r1", eval_key=""))
+
+    laya_eval_env["mock"].read_text.side_effect = lambda key, **_: ""
+    with pytest.raises(ApplicationError, match="train_report.json is missing"):
+        await ENV.run(laya_eval_activity, LayaEvalConfig(run_id="r1", eval_key="k"))
+    laya_eval_env["mock"].upload.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_laya_eval_activity_surfaces_predict_failures_and_writes_nothing(laya_eval_env):
+    from interactors.temporal.activities import LayaEvalConfig, laya_eval_activity
+
+    with patch("adapters.inference_laya.systemone_action_probabilities", side_effect=RuntimeError("server down")):
+        with pytest.raises(ApplicationError, match="Laya eval failed: server down"):
+            await ENV.run(laya_eval_activity, LayaEvalConfig(run_id="r1", eval_key="k"))
+    laya_eval_env["mock"].upload.assert_not_called()
