@@ -383,6 +383,7 @@ class ExportWorkflowConfig:
     remote_run_id: str = ""
     checkpoint_path: str = ""
     gguf_output: str = "models/model.gguf"
+    model_kind: str = ""  # "laya" applies the Laya export gate (ROS-60)
 
 
 @workflow.defn
@@ -399,6 +400,7 @@ class ExportWorkflow:
                     remote_backend="k8s",  # export always runs on k8s
                     model_id=config.model_id,
                     pipeline_run_id=config.run_id,
+                    model_kind=config.model_kind,
                 ),
                 start_to_close_timeout=timedelta(hours=1),
                 heartbeat_timeout=timedelta(minutes=2),

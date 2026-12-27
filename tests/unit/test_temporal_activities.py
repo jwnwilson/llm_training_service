@@ -1235,3 +1235,101 @@ class TestAdapterSubmitRetryConfig:
         assert isinstance(cfg, _SubmitRetryConfig)
         assert cfg.max_retries > 0
         assert len(cfg.retryable_errors) > 0
+
+
+# ---------------------------------------------------------------------------
+# export_activity — Laya export gate (ROS-60)
+# ---------------------------------------------------------------------------
+
+
+def _laya_storage(mock_storage, report: str = "", eval_json: str = "") -> None:
+    files = {
+        "workflow/r1/checkpoint/train_report.json": report,
+        "workflow/r1/checkpoint/laya_eval.json": eval_json,
+    }
+    mock_storage.read_text.side_effect = lambda key, **_: files.get(key, "")
+
+
+_PASSING_REPORT = json.dumps({"after": {"ece": 0.1}})
+
+
+@pytest.mark.asyncio
+async def test_laya_export_blocked_when_gate_fails(mock_storage):
+    _laya_storage(mock_storage, _PASSING_REPORT, json.dumps({"group_accuracy": 0.5}))
+    with patch("domain.train.export.export") as mock_export:
+        with pytest.raises(ApplicationError, match="Laya gate not passed"):
+            await ENV.run(
+                export_activity,
+                ExportConfig(
+                    gguf_output="data/workflow/r1/model.gguf",
+                    pipeline_run_id="r1",
+                    model_name="pet",
+                    model_kind="laya",
+                ),
+            )
+    mock_export.assert_not_called()
+    mock_storage.mock_upload_model.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_laya_export_blocked_when_gate_inputs_missing(mock_storage):
+    _laya_storage(mock_storage, _PASSING_REPORT, "")  # no laya_eval.json
+    with patch("domain.train.export.export") as mock_export:
+        with pytest.raises(ApplicationError, match="laya_eval.json is missing"):
+            await ENV.run(
+                export_activity,
+                ExportConfig(gguf_output="x.gguf", pipeline_run_id="r1", model_kind="laya"),
+            )
+    mock_export.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_laya_export_blocked_on_malformed_gate_files(mock_storage):
+    _laya_storage(mock_storage, "{not json", json.dumps({"group_accuracy": 0.9}))
+    with pytest.raises(ApplicationError, match="not valid JSON"):
+        await ENV.run(
+            export_activity,
+            ExportConfig(gguf_output="x.gguf", pipeline_run_id="r1", model_kind="laya"),
+        )
+
+    _laya_storage(mock_storage, _PASSING_REPORT, json.dumps({"wrong": 1}))
+    with pytest.raises(ApplicationError, match="malformed"):
+        await ENV.run(
+            export_activity,
+            ExportConfig(gguf_output="x.gguf", pipeline_run_id="r1", model_kind="laya"),
+        )
+
+
+@pytest.mark.asyncio
+async def test_laya_export_blocked_without_run_id(mock_storage):
+    with pytest.raises(ApplicationError, match="no pipeline run id"):
+        await ENV.run(export_activity, ExportConfig(gguf_output="x.gguf", model_kind="laya"))
+
+
+@pytest.mark.asyncio
+async def test_laya_export_proceeds_when_gate_passes(mock_storage):
+    _laya_storage(mock_storage, _PASSING_REPORT, json.dumps({"group_accuracy": 0.86}))
+    with patch("domain.train.export.export") as mock_export:
+        result = await ENV.run(
+            export_activity,
+            ExportConfig(
+                gguf_output="data/workflow/r1/model.gguf",
+                pipeline_run_id="r1",
+                model_name="pet",
+                model_kind="laya",
+            ),
+        )
+    mock_export.assert_called_once()
+    assert result.path == "model/runs/r1/pet.gguf.gz"
+
+
+@pytest.mark.asyncio
+async def test_smollm_export_does_not_read_laya_gate_inputs(mock_storage):
+    with patch("domain.train.export.export") as mock_export:
+        result = await ENV.run(
+            export_activity,
+            ExportConfig(gguf_output="data/workflow/r1/model.gguf", pipeline_run_id="r1", model_name="pet"),
+        )
+    mock_export.assert_called_once()
+    mock_storage.read_text.assert_not_called()
+    assert result.path == "model/runs/r1/pet.gguf.gz"

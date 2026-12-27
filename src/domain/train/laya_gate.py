@@ -15,6 +15,9 @@ from typing import Any
 MIN_GROUP_ACCURACY = 0.85
 MAX_ECE = 0.15
 
+# Written beside train_report.json by the Laya evaluation step: {"group_accuracy": float}.
+LAYA_EVAL_FILE = "laya_eval.json"
+
 
 def top_option(probabilities: Mapping[str, float]) -> str | None:
     """The option with the highest probability, or None if there are no options."""
@@ -48,3 +51,38 @@ def group_accuracy(rows: Iterable[Mapping[str, Any]], predictions: Iterable[Mapp
 def laya_gate_passes(group_acc: float, ece: float) -> bool:
     """True when the model meets both thresholds."""
     return group_acc >= MIN_GROUP_ACCURACY and ece <= MAX_ECE
+
+
+def laya_ece(train_report: Mapping[str, Any]) -> float | None:
+    """ECE from laya's ``train_report.json``: the post-fine-tune evaluation (``after``).
+
+    Returns None when the report has no post-fine-tune evaluation.
+    """
+    after = train_report.get("after") or {}
+    ece = after.get("ece")
+    return None if ece is None else float(ece)
+
+
+def laya_export_blocker(
+    train_report: Mapping[str, Any] | None,
+    group_acc: float | None,
+) -> str | None:
+    """Why a Laya model may not be exported, or None when it passes the gate.
+
+    ``train_report`` is the parsed ``train_report.json`` written by laya.train.finetune.
+    ``group_acc`` is the group accuracy measured by the Laya evaluation step.
+    Missing inputs fail closed.
+    """
+    if train_report is None:
+        return "train_report.json is missing, so the ECE cannot be read"
+    ece = laya_ece(train_report)
+    if ece is None:
+        return "train_report.json has no post-fine-tune ECE"
+    if group_acc is None:
+        return "laya_eval.json is missing, so the group accuracy is unknown"
+    if not laya_gate_passes(group_acc, ece):
+        return (
+            f"group accuracy {group_acc:.3f} and ECE {ece:.3f} do not meet the gate "
+            f"(need group accuracy >= {MIN_GROUP_ACCURACY} and ECE <= {MAX_ECE})"
+        )
+    return None

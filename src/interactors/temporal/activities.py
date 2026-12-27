@@ -149,6 +149,7 @@ class ExportConfig:
     model_id: str = ""         # fallback storage key when pipeline_run_id is unset
     pipeline_run_id: str = ""  # pipeline UUID; drives storage key model/runs/{id}/{name}.gguf
     model_name: str = ""       # human-readable name; drives model/{model_id}/{name}.gguf key
+    model_kind: str = ""       # "laya" → export only if the Laya gate passes; "" keeps SmolLM behaviour
 
 
 @dataclass
@@ -721,8 +722,39 @@ async def _evaluate_local(config: EvalConfig, loop: asyncio.AbstractEventLoop) -
     return EvalResult(valid_pct=valid_pct, passed=exit_code == 0)
 
 
+def _laya_gate_blocker(run_id: str) -> str | None:
+    """Read the Laya gate inputs for a run from storage and return why export is blocked."""
+    from domain.train.laya_gate import LAYA_EVAL_FILE, laya_export_blocker
+
+    if not run_id:
+        return "no pipeline run id to read the Laya gate inputs from"
+    storage = _get_storage()
+    prefix = f"workflow/{run_id}/checkpoint/"
+    report_text = storage.read_text(prefix + "train_report.json")
+    report = None
+    if report_text:
+        try:
+            report = json.loads(report_text)
+        except json.JSONDecodeError as exc:
+            return f"train_report.json is not valid JSON: {exc}"
+    eval_text = storage.read_text(prefix + LAYA_EVAL_FILE)
+    group_acc = None
+    if eval_text:
+        try:
+            group_acc = float(json.loads(eval_text)["group_accuracy"])
+        except (ValueError, KeyError, TypeError) as exc:
+            return f"{LAYA_EVAL_FILE} is malformed: {exc}"
+    return laya_export_blocker(report, group_acc)
+
+
 @activity.defn
 async def export_activity(config: ExportConfig) -> GGUFPath:
+    # Laya models are exported only when they pass the Laya gate (ROS-60).
+    if config.model_kind == "laya":
+        blocker = _laya_gate_blocker(config.pipeline_run_id)
+        if blocker:
+            raise ApplicationError(f"export blocked: Laya gate not passed: {blocker}")
+
     # Determine the destination GGUF storage key upfront — shared by all paths.
     from adapters.storage.paths import standalone_model_key, run_model_key
 
