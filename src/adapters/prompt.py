@@ -6,36 +6,8 @@ import json
 import random
 import re
 
-from domain.actions import Action
 from domain.models import InferenceRequest, InferenceResponse
-
-# Actions that are always available regardless of scene contents.
-_ALWAYS_AVAILABLE = {Action.TOILET, Action.IDLE, Action.EXPLORE}
-
-# Mapping from action → object types that must be present in the scene.
-_ACTION_REQUIRES: dict[Action, set[str]] = {
-    Action.EAT: {"bowl"},
-    Action.DRINK: {"bowl"},
-    Action.PLAY: {"toy"},
-    Action.FETCH: {"toy"},
-    Action.SLEEP: {"bed"},
-    Action.SOCIAL: {"player", "pet"},
-    Action.FOLLOW: {"player", "pet"},
-}
-
-
-def _available_actions(request: InferenceRequest) -> list[Action]:
-    """Return actions available given the objects present in the scene."""
-    present_types = {obj.type for obj in request.scene.objects}
-    available: list[Action] = []
-    for action in Action:
-        if action in _ALWAYS_AVAILABLE:
-            available.append(action)
-        elif action in _ACTION_REQUIRES:
-            if _ACTION_REQUIRES[action] & present_types:
-                available.append(action)
-    return available
-
+from domain.pet_actions import available_actions as _available_actions
 
 _GUIDE = (
     "Guide: hunger→EAT/DRINK(bowl) | tiredness→SLEEP(bed) | "
