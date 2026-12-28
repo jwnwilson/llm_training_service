@@ -9,6 +9,8 @@ from domain.train.laya_gate import (
     MIN_GROUP_ACCURACY,
     group_accuracy,
     group_of,
+    laya_ece,
+    laya_export_blocker,
     laya_gate_passes,
     top_option,
 )
@@ -51,3 +53,29 @@ def test_group_accuracy_rejects_mismatched_or_empty_input() -> None:
 )
 def test_gate_requires_both_thresholds(acc: float, ece: float, expected: bool) -> None:
     assert laya_gate_passes(acc, ece) is expected
+
+
+
+def test_laya_ece_reads_post_finetune_evaluation_only() -> None:
+    assert laya_ece({"after": {"ece": 0.12}}) == pytest.approx(0.12)
+    assert laya_ece({"before": {"ece": 0.4}, "after": None}) is None  # before-fit ECE never stands in
+    assert laya_ece({}) is None
+
+
+@pytest.mark.parametrize(
+    ("summary", "reason_has"),
+    [
+        (None, "laya_eval.json is missing"),
+        ({"group_accuracy": 0.9}, "lacks group_accuracy or ece"),
+        ({"ece": 0.1}, "lacks group_accuracy or ece"),
+        ({"group_accuracy": 0.9, "ece": 0.2}, "do not meet the gate"),
+        ({"group_accuracy": 0.8, "ece": 0.1}, "do not meet the gate"),
+    ],
+)
+def test_export_blocker_names_the_failing_input(summary, reason_has: str) -> None:
+    reason = laya_export_blocker(summary)
+    assert reason is not None and reason_has in reason
+
+
+def test_export_blocker_is_none_when_gate_passes() -> None:
+    assert laya_export_blocker({"group_accuracy": 0.85, "ece": 0.15, "n_rows": 10}) is None

@@ -149,6 +149,7 @@ class ExportConfig:
     model_id: str = ""         # fallback storage key when pipeline_run_id is unset
     pipeline_run_id: str = ""  # pipeline UUID; drives storage key model/runs/{id}/{name}.gguf
     model_name: str = ""       # human-readable name; drives model/{model_id}/{name}.gguf key
+    model_kind: str = ""       # "laya" → export only if the Laya gate passes; "" keeps SmolLM behaviour
 
 
 @dataclass
@@ -721,8 +722,86 @@ async def _evaluate_local(config: EvalConfig, loop: asyncio.AbstractEventLoop) -
     return EvalResult(valid_pct=valid_pct, passed=exit_code == 0)
 
 
+def _laya_gate_blocker(run_id: str) -> str | None:
+    """Read the run's laya_eval.json from storage and return why export is blocked, if it is."""
+    from domain.train.laya_gate import LAYA_EVAL_FILE, laya_export_blocker
+
+    if not run_id:
+        return "no pipeline run id to read the Laya gate inputs from"
+    text = _get_storage().read_text(f"workflow/{run_id}/checkpoint/{LAYA_EVAL_FILE}")
+    if not text:
+        return laya_export_blocker(None)
+    try:
+        summary = json.loads(text)
+    except json.JSONDecodeError as exc:
+        return f"{LAYA_EVAL_FILE} is not valid JSON: {exc}"
+    return laya_export_blocker(summary)
+
+
+@dataclass
+class LayaEvalConfig:
+    run_id: str = ""      # pipeline run id: the checkpoint lives under workflow/{run_id}/checkpoint/
+    eval_key: str = ""    # storage key of the Laya eval rows (JSONL)
+
+
+def _run_laya_eval_sync(config: LayaEvalConfig) -> None:
+    import os
+    import tempfile
+
+    import httpx
+
+    from adapters.inference_laya import systemone_action_probabilities
+    from domain.train.laya_eval import run_laya_eval
+    from domain.train.laya_gate import LAYA_EVAL_FILE
+
+    base_url = os.getenv("LAYA_EVAL_URL", "")
+    if not base_url:
+        raise ApplicationError("Laya eval: LAYA_EVAL_URL is not set")
+    if not config.eval_key:
+        raise ApplicationError("Laya eval: no eval_key to score the model on")
+
+    storage = _get_storage()
+    prefix = f"workflow/{config.run_id}/checkpoint/"
+    report_text = storage.read_text(prefix + "train_report.json")
+    if not report_text:
+        raise ApplicationError("Laya eval: train_report.json is missing from the checkpoint")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        eval_path = tmp_path / "eval.jsonl"
+        storage.download(config.eval_key, eval_path)
+        out_path = tmp_path / LAYA_EVAL_FILE
+        with httpx.Client(timeout=30.0) as client:
+            run_laya_eval(
+                eval_path,
+                lambda row: systemone_action_probabilities(client, base_url, row),
+                json.loads(report_text),
+                out_path,
+            )
+        storage.upload(out_path, prefix + LAYA_EVAL_FILE)
+
+
+@activity.defn
+async def laya_eval_activity(config: LayaEvalConfig) -> None:
+    """Score a Laya checkpoint and write laya_eval.json beside it (ROS-60)."""
+    loop = asyncio.get_event_loop()
+    try:
+        await loop.run_in_executor(None, lambda: _run_laya_eval_sync(config))
+    except ApplicationError:
+        raise
+    except Exception as exc:
+        raise ApplicationError(f"Laya eval failed: {exc}") from exc
+    activity.logger.info("Laya eval written  run_id=%s", config.run_id)
+
+
 @activity.defn
 async def export_activity(config: ExportConfig) -> GGUFPath:
+    # Laya models are exported only when they pass the Laya gate (ROS-60).
+    if config.model_kind == "laya":
+        blocker = _laya_gate_blocker(config.pipeline_run_id)
+        if blocker:
+            raise ApplicationError(f"export blocked: Laya gate not passed: {blocker}")
+
     # Determine the destination GGUF storage key upfront — shared by all paths.
     from adapters.storage.paths import standalone_model_key, run_model_key
 

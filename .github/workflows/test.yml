@@ -95,7 +95,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --frozen --extra dev --extra inference --extra training
+        run: CMAKE_ARGS="-DGGML_NATIVE=OFF" uv sync --frozen --extra dev --extra inference --extra training
 
       - name: Configure AWS credentials (OIDC)
         if: env.AWS_S3_BUCKET != ''

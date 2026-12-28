@@ -22,10 +22,12 @@ with workflow.unsafe.imports_passed_through():
         EvalResult,
         ExportConfig,
         GGUFPath,
+        LayaEvalConfig,
         TrainConfig,
         create_inference_activity,
         evaluate_activity,
         export_activity,
+        laya_eval_activity,
         fail_run_activity,
         finalise_run_activity,
         generate_dataset_activity,
@@ -67,6 +69,8 @@ class ExperimentConfig:
     # When True (default), create an inference record after export regardless of eval outcome.
     # Set to False to gate inference record creation on eval success.
     always_create_inference: bool = True
+    # "laya" runs the Laya eval step and applies the Laya export gate (ROS-60).
+    model_kind: str = ""
 
 
 @dataclass
@@ -218,6 +222,15 @@ class TrainingPipelineWorkflow:
                     retry_policy=_RETRY,
                 )
 
+            # ── LAYA EVAL (Laya models only): writes laya_eval.json for the export gate ──
+            if config.model_kind == "laya":
+                await workflow.execute_activity(
+                    laya_eval_activity,
+                    LayaEvalConfig(run_id=config.run_id, eval_key=config.eval_data),
+                    start_to_close_timeout=timedelta(hours=1),
+                    retry_policy=_NO_RETRY,
+                )
+
             # ── EXPORT (always runs after training succeeds) ──────────────────
             if config.run_id:
                 await workflow.execute_activity(
@@ -237,6 +250,7 @@ class TrainingPipelineWorkflow:
                     model_id=config.model_id,
                     pipeline_run_id=config.run_id,
                     model_name=config.model_name,
+                    model_kind=config.model_kind,
                 ),
                 start_to_close_timeout=timedelta(hours=1),
                 heartbeat_timeout=timedelta(minutes=2),
@@ -383,6 +397,7 @@ class ExportWorkflowConfig:
     remote_run_id: str = ""
     checkpoint_path: str = ""
     gguf_output: str = "models/model.gguf"
+    model_kind: str = ""  # "laya" applies the Laya export gate (ROS-60)
 
 
 @workflow.defn
@@ -395,10 +410,10 @@ class ExportWorkflow:
                 ExportConfig(
                     checkpoint_path=config.checkpoint_path,
                     gguf_output=config.gguf_output,
-                    artifact_run_id=config.remote_run_id,
                     remote_backend="k8s",  # export always runs on k8s
                     model_id=config.model_id,
                     pipeline_run_id=config.run_id,
+                    model_kind=config.model_kind,
                 ),
                 start_to_close_timeout=timedelta(hours=1),
                 heartbeat_timeout=timedelta(minutes=2),
