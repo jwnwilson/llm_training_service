@@ -1,0 +1,25 @@
+== GET /health
+HTTP/1.1 200 OK
+date: Mon, 28 Dec 2026 14:15:42 GMT
+server: uvicorn
+content-length: 73
+content-type: application/json
+
+{"status":"ok","model":"/tmp/laya-model/SmolLM2-135M-Instruct-Q8_0.gguf"}
+== POST /infer (scene 1)
+HTTP/1.1 200 OK
+date: Mon, 28 Dec 2026 14:15:42 GMT
+server: uvicorn
+content-length: 76
+content-type: application/json
+
+{"stat":null,"action":"PLAY","target_object_id":"toy-1","confidence":0.9256}
+== POST /infer (scene 2)
+HTTP/1.1 200 OK
+date: Mon, 28 Dec 2026 14:15:43 GMT
+server: uvicorn
+content-length: 77
+content-type: application/json
+
+{"stat":null,"action":"SLEEP","target_object_id":"bed-1","confidence":0.4216}
+server stopped

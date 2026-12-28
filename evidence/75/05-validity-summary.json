@@ -1,0 +1,16 @@
+{
+  "n": 100,
+  "seed": 75,
+  "kinds": {
+    "model_idle": 29,
+    "model_action": 71
+  },
+  "validity_errors": 0,
+  "problems": [],
+  "actions": {
+    "IDLE": 29,
+    "PLAY": 37,
+    "SLEEP": 15,
+    "TOILET": 19
+  }
+}

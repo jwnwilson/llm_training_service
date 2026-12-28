@@ -1,0 +1,80 @@
+PASSED tests/unit/test_pet_inference_flag.py::test_flag_is_off_when_unset 
+PASSED tests/unit/test_pet_inference_flag.py::test_flag_stays_off_for_anything_but_a_truthy_value[] 
+PASSED tests/unit/test_pet_inference_flag.py::test_flag_stays_off_for_anything_but_a_truthy_value[0] 
+PASSED tests/unit/test_pet_inference_flag.py::test_flag_stays_off_for_anything_but_a_truthy_value[false] 
+PASSED tests/unit/test_ros75_gate_cases.py::test_a_missing_laya_eval_json_blocks 
+PASSED tests/unit/test_pet_inference_flag.py::test_flag_stays_off_for_anything_but_a_truthy_value[no] 
+PASSED tests/unit/test_pet_inference_flag.py::test_flag_stays_off_for_anything_but_a_truthy_value[off] 
+PASSED tests/unit/test_pet_inference_flag.py::test_flag_stays_off_for_anything_but_a_truthy_value[maybe] 
+PASSED tests/unit/test_pet_inference_flag.py::test_flag_turns_on_for_truthy_values[1] 
+PASSED tests/unit/test_inference_laya.py::test_posts_state_and_available_options_to_systemone 
+PASSED tests/unit/test_inference_laya.py::test_top_option_maps_to_nearest_target 
+PASSED tests/unit/test_inference_laya.py::test_action_without_target_has_no_target_id 
+PASSED tests/unit/test_inference_laya.py::test_http_error_falls_back_to_idle 
+PASSED tests/unit/test_inference_laya.py::test_unparseable_reply_falls_back_to_idle 
+PASSED tests/unit/test_inference_laya.py::test_option_not_allowed_by_scene_falls_back_to_idle 
+PASSED tests/unit/test_laya_gate.py::test_thresholds_match_the_agreed_gate 
+PASSED tests/unit/test_laya_gate.py::test_top_option_and_empty 
+PASSED tests/unit/test_laya_gate.py::test_group_of_ignores_zero_weight_options 
+PASSED tests/unit/test_laya_gate.py::test_group_accuracy_counts_any_group_member 
+PASSED tests/unit/test_laya_gate.py::test_group_accuracy_rejects_mismatched_or_empty_input 
+PASSED tests/unit/test_laya_gate.py::test_gate_requires_both_thresholds[0.885-0.133-True] 
+PASSED tests/unit/test_laya_gate.py::test_gate_requires_both_thresholds[0.85-0.15-True] 
+PASSED tests/unit/test_laya_gate.py::test_gate_requires_both_thresholds[0.849-0.1-False] 
+PASSED tests/unit/test_laya_gate.py::test_gate_requires_both_thresholds[0.95-0.151-False] 
+PASSED tests/unit/test_laya_gate.py::test_laya_ece_reads_post_finetune_evaluation_only 
+PASSED tests/unit/test_laya_gate.py::test_export_blocker_names_the_failing_input[None-laya_eval.json is missing] 
+PASSED tests/unit/test_laya_gate.py::test_export_blocker_names_the_failing_input[summary1-lacks group_accuracy or ece] 
+PASSED tests/unit/test_laya_gate.py::test_export_blocker_names_the_failing_input[summary2-lacks group_accuracy or ece] 
+PASSED tests/unit/test_laya_gate.py::test_export_blocker_names_the_failing_input[summary3-do not meet the gate] 
+PASSED tests/unit/test_laya_gate.py::test_export_blocker_names_the_failing_input[summary4-do not meet the gate] 
+PASSED tests/unit/test_laya_gate.py::test_export_blocker_is_none_when_gate_passes 
+PASSED tests/unit/test_laya_eval.py::test_run_laya_eval_writes_group_accuracy_and_ece 
+PASSED tests/unit/test_laya_eval.py::test_written_summary_is_what_the_export_gate_reads 
+PASSED tests/unit/test_laya_eval.py::test_run_laya_eval_fails_closed_on_an_unscorable_model 
+PASSED tests/unit/test_laya_eval.py::test_systemone_probabilities_posts_state_and_questions 
+PASSED tests/unit/test_laya_eval.py::test_systemone_probabilities_raises_on_server_error 
+PASSED tests/unit/test_inference_laya.py::test_connection_error_falls_back_to_idle 
+PASSED tests/unit/test_pet_inference_flag.py::test_flag_turns_on_for_truthy_values[true] 
+PASSED tests/unit/test_pet_inference_flag.py::test_flag_turns_on_for_truthy_values[TRUE] 
+PASSED tests/unit/test_pet_inference_flag.py::test_flag_turns_on_for_truthy_values[ yes ] 
+PASSED tests/unit/test_pet_inference_flag.py::test_flag_turns_on_for_truthy_values[on] 
+PASSED tests/unit/test_ros75_gate_cases.py::test_b_group_accuracy_below_085_blocks 
+PASSED tests/unit/test_temporal_activities.py::test_generate_dataset_activity_delegates_to_domain 
+PASSED tests/unit/test_ros75_gate_cases.py::test_c_ece_above_015_blocks 
+PASSED tests/unit/test_ros75_gate_cases.py::test_d_both_pass_proceeds_at_boundary 
+PASSED tests/unit/test_temporal_activities.py::test_generate_dataset_uploads_files_to_storage_when_flag_is_set 
+PASSED tests/unit/test_temporal_activities.py::test_generate_dataset_does_not_upload_when_flag_is_false 
+PASSED tests/unit/test_ros75_gate_cases.py::test_e_smollm_unaffected 
+PASSED tests/unit/test_temporal_activities.py::test_train_activity_delegates_to_domain 
+PASSED tests/unit/test_temporal_activities.py::test_evaluate_activity_delegates_to_domain 
+PASSED tests/unit/test_temporal_activities.py::TestRetryableSubmit::test_non_retryable_flag_set_on_immediate_failure 
+PASSED tests/unit/test_temporal_activities.py::TestRetryableSubmit::test_non_retryable_flag_set_on_exhaustion 
+PASSED tests/unit/test_temporal_activities.py::test_laya_export_blocked_when_gate_fails 
+PASSED tests/unit/test_temporal_activities.py::test_laya_export_blocked_when_laya_eval_has_not_run 
+PASSED tests/unit/test_temporal_activities.py::test_laya_export_blocked_on_malformed_laya_eval 
+PASSED tests/unit/test_temporal_activities.py::test_laya_export_blocked_without_run_id 
+PASSED tests/unit/test_temporal_activities.py::test_laya_export_proceeds_when_gate_passes 
+PASSED tests/unit/test_temporal_activities.py::test_smollm_export_does_not_read_laya_gate_inputs 
+PASSED tests/unit/test_pet_inference_flag.py::test_build_laya_adapter_uses_configured_url 
+PASSED tests/unit/test_pet_inference_flag.py::test_build_laya_adapter_without_url_answers_idle_without_network 
+PASSED tests/unit/test_pet_inference_flag.py::test_flag_off_route_answers_from_the_smollm_adapter 
+PASSED tests/unit/test_temporal_activities.py::test_laya_eval_activity_writes_laya_eval_json_with_gate_keys 
+PASSED tests/unit/test_pet_inference_flag.py::test_flag_on_route_answers_from_laya 
+PASSED tests/unit/test_temporal_activities.py::test_laya_eval_activity_requires_url_eval_key_and_report 
+PASSED tests/unit/test_pet_inference_flag.py::test_flag_on_sends_the_request_to_laya_systemone 
+PASSED tests/unit/test_pet_inference_flag.py::test_flag_on_any_laya_failure_returns_idle[http-500] 
+PASSED tests/unit/test_pet_inference_flag.py::test_flag_on_any_laya_failure_returns_idle[bad-json-shape] 
+PASSED tests/unit/test_temporal_activities.py::test_laya_eval_activity_surfaces_predict_failures_and_writes_nothing 
+PASSED tests/unit/test_pet_inference_flag.py::test_flag_on_any_laya_failure_returns_idle[unknown-action] 
+PASSED tests/unit/test_pet_inference_flag.py::test_flag_on_any_laya_failure_returns_idle[action-not-in-scene] 
+PASSED tests/unit/test_pet_inference_flag.py::test_flag_on_any_laya_failure_returns_idle[connection-refused] 
+PASSED tests/unit/test_pet_inference_flag.py::test_flag_on_without_url_returns_idle 
+PASSED tests/unit/test_temporal_workflow.py::test_in_run_laya_export_runs_eval_then_exports_when_gate_passes 
+PASSED tests/unit/test_temporal_workflow.py::test_in_run_laya_export_is_blocked_when_gate_fails 
+PASSED tests/unit/test_temporal_workflow.py::test_in_run_smollm_export_skips_laya_eval_and_gate 
+PASSED tests/unit/test_pet_inference_flag.py::test_lifespan_with_flag_off_serves_infer_from_smollm 
+PASSED tests/unit/test_pet_inference_flag.py::test_lifespan_with_flag_on_serves_infer_from_laya 
+PASSED tests/unit/test_temporal_workflow.py::test_standalone_export_workflow_forwards_laya_gate_and_blocks_on_failure 
+PASSED tests/unit/test_temporal_workflow.py::test_standalone_export_workflow_exports_when_laya_gate_passes 
+============================== 79 passed in 3.18s ==============================
