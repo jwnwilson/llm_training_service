@@ -1,0 +1,28 @@
+{
+  "n": 100,
+  "seed": 61,
+  "agreement": 0.16,
+  "agree_count": 16,
+  "laya_idle": 27,
+  "laya_fallbacks_logged": 0,
+  "smol_actions": {
+    "SOCIAL": 12,
+    "DRINK": 6,
+    "IDLE": 8,
+    "TOILET": 33,
+    "EAT": 11,
+    "EXPLORE": 3,
+    "FETCH": 2,
+    "PLAY": 8,
+    "SLEEP": 7,
+    "FOLLOW": 10
+  },
+  "laya_actions": {
+    "PLAY": 42,
+    "SLEEP": 14,
+    "TOILET": 15,
+    "IDLE": 27,
+    "EAT": 1,
+    "SOCIAL": 1
+  }
+}
