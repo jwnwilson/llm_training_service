@@ -276,12 +276,13 @@ class TestEnsureTarget:
             result = self._ensure(response, bowl)
             assert result.target_object_id is None, f"{action} should never have a target"
 
-    def test_returns_unchanged_when_no_valid_object_in_scene(self):
+    def test_returns_idle_when_no_valid_object_in_scene(self):
         toy = SceneObject(id="toy_1", type="toy", distance=1.0)
         response = InferenceResponse(action=Action.EAT, target_object_id=None)
 
         result = self._ensure(response, toy)
 
+        assert result.action == Action.IDLE
         assert result.target_object_id is None
 
     def test_social_picks_closest_player_or_pet(self):
@@ -321,3 +322,73 @@ class TestEnsureTarget:
 
         assert result.target_object_id == "bowl_1"
         assert result.confidence == 0.85
+
+
+# ---------------------------------------------------------------------------
+# Out-of-scene target ids (ROS-77): SmolLM named "1" for TOILET in a scene
+# whose objects are bed-1 and player-1. The target must never leave the scene.
+# ---------------------------------------------------------------------------
+
+
+class TestOutOfSceneTarget:
+    def setup_method(self):
+        self.adapter = LlamaCppInferenceAdapter(model_path="/fake/model.gguf")
+
+    def _ensure(self, response: InferenceResponse, *objects: SceneObject) -> InferenceResponse:
+        return self.adapter._ensure_target(response, _make_full_request(*objects))
+
+    def test_toilet_with_out_of_scene_target_clears_target(self):
+        bed = SceneObject(id="bed-1", type="bed", distance=2.0)
+        player = SceneObject(id="player-1", type="player", distance=4.0)
+        response = InferenceResponse(action=Action.TOILET, target_object_id="1")
+
+        result = self._ensure(response, bed, player)
+
+        assert result.action == Action.TOILET
+        assert result.target_object_id is None
+
+    def test_toilet_with_in_scene_target_clears_target(self):
+        bed = SceneObject(id="bed-1", type="bed", distance=2.0)
+        response = InferenceResponse(action=Action.TOILET, target_object_id="bed-1")
+
+        result = self._ensure(response, bed)
+
+        assert result.target_object_id is None
+
+    def test_idle_and_explore_with_out_of_scene_target_clear_target(self):
+        bed = SceneObject(id="bed-1", type="bed", distance=2.0)
+        for action in (Action.IDLE, Action.EXPLORE):
+            response = InferenceResponse(action=action, target_object_id="1")
+            result = self._ensure(response, bed)
+            assert result.action == action
+            assert result.target_object_id is None
+
+    def test_required_action_with_out_of_scene_target_and_no_valid_object_returns_idle(self):
+        bed = SceneObject(id="bed-1", type="bed", distance=2.0)
+        response = InferenceResponse(action=Action.EAT, target_object_id="1", confidence=0.7)
+
+        result = self._ensure(response, bed)
+
+        assert result.action == Action.IDLE
+        assert result.target_object_id is None
+
+    def test_required_action_with_out_of_scene_target_uses_closest_valid(self):
+        bowl = SceneObject(id="bowl-1", type="bowl", distance=6.0)
+        response = InferenceResponse(action=Action.EAT, target_object_id="1")
+
+        result = self._ensure(response, bowl)
+
+        assert result.action == Action.EAT
+        assert result.target_object_id == "bowl-1"
+
+    def test_infer_never_returns_out_of_scene_target_for_smollm_output(self):
+        """Reproduces ROS-77 through the public infer() path with the flag-off adapter."""
+        bed = SceneObject(id="bed-1", type="bed", distance=2.0)
+        player = SceneObject(id="player-1", type="player", distance=4.0)
+        request = _make_full_request(bed, player)
+        completion = {"choices": [{"text": '{"action":"TOILET","target_object_id":"1"}'}]}
+        with patch("llama_cpp.Llama", return_value=_mock_llm(completion)):
+            result = _make_adapter().infer(request)
+
+        assert result.action == Action.TOILET
+        assert result.target_object_id is None

@@ -115,14 +115,21 @@ class LlamaCppInferenceAdapter(InferencePort):
         self._llm = None
 
     def _ensure_target(self, response: InferenceResponse, request: InferenceRequest) -> InferenceResponse:
-        """Guarantee the response has a valid target for actions that require one.
+        """Guarantee the response's target is a valid object in the scene, or None.
 
-        If the model omitted the target or returned one with the wrong object type,
-        replace it with the closest scene object whose type satisfies the action.
+        - Actions that take no target (TOILET, IDLE, EXPLORE) always return None.
+        - Actions that need an object: if the model's target is a scene object of a
+          satisfying type, keep it; otherwise replace it with the closest such object.
+        - If the scene has no such object, the action cannot be performed, so IDLE.
+
+        A target id that is not in the scene (e.g. SmolLM's "1" for scene objects
+        "bed-1" and "player-1") is never returned.
         """
         required_types = _ACTION_TARGET_TYPES.get(response.action)
         if not required_types:
-            return response
+            if response.target_object_id is None:
+                return response
+            return response.model_copy(update={"target_object_id": None})
 
         valid_ids = {o.id for o in request.scene.objects if o.type in required_types}
         if response.target_object_id in valid_ids:
@@ -130,7 +137,11 @@ class LlamaCppInferenceAdapter(InferencePort):
 
         candidates = [o for o in request.scene.objects if o.type in required_types]
         if not candidates:
-            return response
+            log.warning(
+                "Model chose %s but the scene has no matching object; returning IDLE",
+                response.action.value,
+            )
+            return InferenceResponse(action=Action.IDLE, target_object_id=None)
         closest = min(candidates, key=lambda o: o.distance)
         return InferenceResponse(
             action=response.action,
