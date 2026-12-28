@@ -93,6 +93,9 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
+          # Own cache key: the default key holds a llama-cpp-python wheel built natively on
+          # another runner, and restoring it crashes test_real_inference with SIGILL.
+          cache-suffix: integration-native-off
 
       - name: Install dependencies
         run: CMAKE_ARGS="-DGGML_NATIVE=OFF" uv sync --frozen --extra dev --extra inference --extra training

@@ -1,3 +1,4 @@
+# Changing this file triggers the backend CI jobs (see .github/workflows/test.yml).
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
