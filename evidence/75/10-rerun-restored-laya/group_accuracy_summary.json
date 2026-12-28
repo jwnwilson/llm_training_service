@@ -1,0 +1,16 @@
+{
+ "n": 100,
+ "scored": 100,
+ "http_errors": 0,
+ "group_accuracy_on_scored": 0.41,
+ "gate_min": 0.85,
+ "meets_accuracy_half_of_gate": false,
+ "laya_top_choices": {
+  "IDLE": 24,
+  "PLAY": 40,
+  "SOCIAL": 9,
+  "EAT": 9,
+  "SLEEP": 12,
+  "TOILET": 6
+ }
+}

@@ -1,0 +1,16 @@
+INFO:     Started server process [55305]
+INFO:     Waiting for application startup.
+Storage: LocalStorageAdapter (AWS_S3_BUCKET not set) — dataset uploads will be stored on local disk only. Remote training backends (RunPod, VastAI, K8s) will fail to download datasets.
+AUTH_DISABLED=true — using FakeAuthAdapter, all requests treated as admin
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8103 (Press CTRL+C to quit)
+INFO:     127.0.0.1:50696 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50697 - "GET /health HTTP/1.1" 200 OK
+Laya inference failed, returning IDLE fallback. Reason: [Errno 61] Connection refused
+INFO:     127.0.0.1:50698 - "POST /infer HTTP/1.1" 200 OK
+Laya inference failed, returning IDLE fallback. Reason: [Errno 61] Connection refused
+INFO:     127.0.0.1:50700 - "POST /infer HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [55305]

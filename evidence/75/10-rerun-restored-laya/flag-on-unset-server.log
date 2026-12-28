@@ -1,0 +1,16 @@
+INFO:     Started server process [55317]
+INFO:     Waiting for application startup.
+Storage: LocalStorageAdapter (AWS_S3_BUCKET not set) — dataset uploads will be stored on local disk only. Remote training backends (RunPod, VastAI, K8s) will fail to download datasets.
+AUTH_DISABLED=true — using FakeAuthAdapter, all requests treated as admin
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8104 (Press CTRL+C to quit)
+INFO:     127.0.0.1:50704 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50705 - "GET /health HTTP/1.1" 200 OK
+Laya inference failed, returning IDLE fallback. Reason: Request URL is missing an 'http://' or 'https://' protocol.
+INFO:     127.0.0.1:50706 - "POST /infer HTTP/1.1" 200 OK
+Laya inference failed, returning IDLE fallback. Reason: Request URL is missing an 'http://' or 'https://' protocol.
+INFO:     127.0.0.1:50707 - "POST /infer HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [55317]
