@@ -53,6 +53,7 @@ class LayaInferenceAdapter(InferencePort):
         return {"state": state_from_request(request), "questions": question_for(request)}
 
     def infer(self, request: InferenceRequest) -> InferenceResponse:
+        # Every failure, including scene handling, falls back to IDLE by contract.
         try:
             resp = self._client.post(f"{self._base_url}/v1/systemone", json=self._body(request))
             resp.raise_for_status()
@@ -60,19 +61,19 @@ class LayaInferenceAdapter(InferencePort):
             choice = answer["choice"]
             confidence = float(answer["probabilities"][choice])
             action = Action(choice)
+
+            if action not in available_actions(request):
+                log.warning("Laya chose %s, which the scene does not allow; returning IDLE", action.value)
+                return _IDLE
+
+            return InferenceResponse(
+                action=action,
+                target_object_id=_nearest_target(request, action),
+                confidence=round(confidence, 4),
+            )
         except Exception as exc:  # noqa: BLE001 - any failure falls back to IDLE by contract
             log.warning("Laya inference failed, returning IDLE fallback. Reason: %s", exc)
             return _IDLE
-
-        if action not in available_actions(request):
-            log.warning("Laya chose %s, which the scene does not allow; returning IDLE", action.value)
-            return _IDLE
-
-        return InferenceResponse(
-            action=action,
-            target_object_id=_nearest_target(request, action),
-            confidence=round(confidence, 4),
-        )
 
 
 def systemone_action_probabilities(client: httpx.Client, base_url: str, row: Mapping[str, Any]) -> dict[str, float]:
