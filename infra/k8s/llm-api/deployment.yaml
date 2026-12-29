@@ -35,8 +35,12 @@ spec:
           ports:
             - containerPort: 8000
           env:
-            - name: INFERENCE_DISABLED
+            # /infer is answered by the Laya llama-server (infra/k8s/laya/). With the flag on,
+            # llm-api never downloads or loads a local GGUF, so it stays a lightweight proxy.
+            - name: LAYA_INFERENCE_ENABLED
               value: "true"
+            - name: LAYA_INFERENCE_URL
+              value: http://laya-server:8080
             - name: K8S_MOCK
               value: "false"
             - name: K8S_NAMESPACE

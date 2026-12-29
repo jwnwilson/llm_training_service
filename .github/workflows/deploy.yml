@@ -34,12 +34,21 @@ jobs:
       export: ${{ steps.filter.outputs.export }}
       runpod: ${{ steps.filter.outputs.remote_training }}
     steps:
+      # Check out the commit the Test workflow ran on (workflow_run has no `before` SHA, so
+      # paths-filter's default base resolves to main itself and detects 0 changed files —
+      # which silently skipped build + deploy). Diff that commit against its parent instead.
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 2
+      - name: Resolve diff base (parent of the tested commit)
+        id: base
+        run: echo "sha=$(git rev-parse HEAD~1)" >> "$GITHUB_OUTPUT"
       - uses: dorny/paths-filter@v3
         id: filter
         with:
+          base: ${{ steps.base.outputs.sha }}
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           filters: |
             # Aggregate gate: true when anything that affects the backend
             # build or k8s deploy changed. Pure UI/docs-only pushes leave this
@@ -397,6 +406,7 @@ jobs:
         run: |
           kubectl rollout status deployment/llm-api --timeout=600s
           kubectl rollout status deployment/temporal-worker --timeout=600s
+          kubectl rollout status deployment/laya-server --timeout=600s
 
       # - name: Sync Route53 DNS to current inlets exit-node IP
       #   run: |
