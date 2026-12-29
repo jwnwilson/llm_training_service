@@ -20,6 +20,9 @@ logging.basicConfig(
 log = logging.getLogger(__name__)
 app = FastAPI(title="LLM Inference Worker")
 _adapter: LlamaCppInferenceAdapter | None = None
+# llama.cpp contexts are not safe to call concurrently, so requests take turns. The call
+# itself runs in a worker thread (see infer) so the event loop keeps serving /health.
+_infer_lock = asyncio.Lock()
 
 _IMAGE_SHA = os.environ.get("IMAGE_SHA", "unknown")
 
@@ -88,7 +91,11 @@ async def infer(raw_request: Request, request: InferenceRequest) -> InferenceRes
         request.pet_stats.boredom,
     )
     t0 = time.monotonic()
-    response = _adapter.infer(request)
+    # A CPU-bound llama.cpp call on the event loop blocks every other request for its full
+    # duration (~4s on a Pi 5). Back-to-back /infer calls then starve the 1s readiness
+    # probe, k8s pulls the pod out of its Service, and the proxy gets connection refused.
+    async with _infer_lock:
+        response = await asyncio.to_thread(_adapter.infer, request)
     log.info(
         "infer response -- action=%s target=%s confidence=%s elapsed=%.3fs",
         response.action,
