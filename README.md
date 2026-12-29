@@ -103,7 +103,7 @@ make evaluate-gguf             # score the GGUF model
 
 ## CI/CD
 
-Triggers on merge to `main`: builds ARM64 image, pushes to ECR, applies k8s manifests.
+Triggers on merge to `main`: builds AMD64 + ARM64 images, pushes to ECR, applies k8s manifests.
 
 ### Required secrets
 

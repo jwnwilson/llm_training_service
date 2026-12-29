@@ -32,8 +32,11 @@ RUN git clone --depth=1 --branch ${LLAMA_CPP_TAG} \
 # NOTE: do NOT pass -DLLAMA_BUILD_EXAMPLES=OFF — llama-quantize lives inside
 # examples/quantize/ and that flag prevents CMake from registering the target.
 # We still pass --target llama-quantize so only that one binary is compiled.
+# GGML_NATIVE=OFF: don't tune for the CI host's CPU, or the binary can crash with
+# SIGILL on cluster nodes that lack those instructions (e.g. AVX-512).
 RUN cmake -S /llama.cpp -B /llama.cpp/build \
         -DLLAMA_BUILD_TESTS=OFF \
+        -DGGML_NATIVE=OFF \
         -DBUILD_SHARED_LIBS=OFF \
     && cmake --build /llama.cpp/build --config Release --target llama-quantize -j$(nproc)
 

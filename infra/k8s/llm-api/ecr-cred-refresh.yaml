@@ -46,8 +46,15 @@ spec:
               args:
                 - |
                   set -euo pipefail
-                  curl -sL "https://dl.k8s.io/release/v1.29.4/bin/linux/arm64/kubectl" \
-                    -o /usr/local/bin/kubectl && chmod +x /usr/local/bin/kubectl
+                  # The cluster has both arm64 and amd64 nodes.
+                  case "$(uname -m)" in
+                    x86_64) ARCH=amd64 ;;
+                    aarch64) ARCH=arm64 ;;
+                    *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+                  esac
+                  curl -fsSL --retry 3 "https://dl.k8s.io/release/v1.29.4/bin/linux/${ARCH}/kubectl" \
+                    -o /usr/local/bin/kubectl
+                  chmod +x /usr/local/bin/kubectl
                   AWS_ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
                   TOKEN=$(aws ecr get-login-password --region "${AWS_DEFAULT_REGION}")
                   kubectl create secret docker-registry ecr-credentials \

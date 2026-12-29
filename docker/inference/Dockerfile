@@ -10,6 +10,7 @@ COPY pyproject.toml uv.lock* ./
 # Disable native CPU feature detection so llama-cpp-python compiles to a safe ARMv8-A
 # baseline. Without this, QEMU exposes a richer feature set than the real Pi 5
 # (Cortex-A76, ARMv8.2-A), causing SIGILL (exit 132) when the binary runs on the node.
+# On amd64 the same flag stops the CI host's AVX-512 leaking in; AVX2 stays enabled.
 ENV CMAKE_ARGS="-DGGML_NATIVE=OFF -DGGML_SVE=OFF"
 # Cache mount: llama-cpp-python and heavy deps downloaded once, reused every build
 RUN --mount=type=cache,target=/root/.cache/uv \
