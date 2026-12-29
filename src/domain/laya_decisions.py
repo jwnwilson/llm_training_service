@@ -41,14 +41,63 @@ ACTION_DESCRIPTIONS: dict[Action, str] = {
 }
 
 QUESTION_INSTRUCTIONS = (
-    "Pet brain. Pick the best action for the highest stat, using the closest valid target."
+    "Pet brain. Choose the action that meets the most urgent need. If no need is urgent, "
+    "or the most urgent need cannot be met here, do nothing or explore."
 )
 
 
+# A need drives behaviour once it reaches this level (the labeller's rule in domain.train.dataset).
+URGENT_LEVEL = 0.5
+
+# Object types that can satisfy each need; toilet needs none.
+NEED_TARGETS: dict[str, tuple[str, ...]] = {
+    "hunger": ("bowl",),
+    "tiredness": ("bed",),
+    "boredom": ("toy",),
+    "social": ("player", "pet"),
+    "toilet": (),
+}
+
+
+def _needs(request: InferenceRequest) -> list[dict[str, Any]]:
+    """Needs from most to least pressing, each with whether it is urgent and can be met here.
+
+    Encoders are poor at comparing raw numbers inside JSON, so the comparison the decision
+    rests on (which need is highest, is it over the threshold, is its object present) is done
+    here and handed to the model. Ties keep the labeller's order (hunger, tiredness, ...).
+    """
+    stats = request.pet_stats
+    present = {o.type for o in request.scene.objects}
+    order = list(NEED_TARGETS)
+    levels = {name: float(getattr(stats, name)) for name in order}
+    ranked = sorted(order, key=lambda n: (-levels[n], order.index(n)))
+    return [
+        {
+            "need": name,
+            "level": round(levels[name], 3),
+            "urgent": levels[name] >= URGENT_LEVEL,
+            "can_be_met_here": not NEED_TARGETS[name] or bool(set(NEED_TARGETS[name]) & present),
+        }
+        for name in ranked
+    ]
+
+
 def state_from_request(request: InferenceRequest) -> dict[str, Any]:
-    """Serialise the pet's stats and scene objects as the Laya state."""
+    """Serialise the pet's needs, stats and scene as the Laya state.
+
+    Derived fields come first so they survive if the state is ever truncated.
+    """
+    needs = _needs(request)
+    top = needs[0]
+    nearest: dict[str, dict[str, Any]] = {}
+    for o in sorted(request.scene.objects, key=lambda o: o.distance):
+        nearest.setdefault(o.type, {"id": o.id, "distance": round(o.distance, 1)})
     stats = request.pet_stats
     return {
+        "most_urgent_need": top["need"] if top["urgent"] else "none",
+        "most_urgent_need_can_be_met_here": bool(top["urgent"] and top["can_be_met_here"]),
+        "needs_ranked": needs,
+        "nearest": nearest,
         "stats": {
             "hunger": stats.hunger,
             "boredom": stats.boredom,

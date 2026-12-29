@@ -62,6 +62,30 @@ def test_generate_laya_writes_valid_stratified_rows(tmp_path):
     assert len((tmp_path / "eval.jsonl").read_text().splitlines()) == 10
 
 
+def test_generate_laya_rows_are_mostly_game_like():
+    import random as _random
+    from domain.train.dataset import GAME_LIKE_FRACTION, generate_laya_rows
+
+    rows = generate_laya_rows(400, _random.Random(5))
+    game_like = [r for r in rows if any(o["id"] in ("bowl_01", "bed_01", "toy_01") for o in r["state"]["scene"])]
+    assert abs(len(game_like) / len(rows) - GAME_LIKE_FRACTION) < 0.1
+    # Ties and near-ties are common in play, so the rows must include them.
+    close = [r for r in rows if r["state"]["needs_ranked"][0]["level"] - r["state"]["needs_ranked"][1]["level"] < 0.1]
+    assert len(close) > len(rows) * 0.2
+
+
+def test_game_requests_look_like_the_aipet_scene():
+    import random as _random
+    from domain.train.dataset import make_game_request
+
+    rng = _random.Random(9)
+    for _ in range(200):
+        req, _, _ = make_game_request(rng)
+        assert all(0.0 <= o.distance <= 30.0 for o in req.scene.objects)
+        world = {o.id for o in req.scene.objects if o.type in ("bowl", "bed", "toy")}
+        assert world <= {"bowl_01", "bed_01", "toy_01"}
+
+
 def test_invalid_laya_rows_explains_each_problem():
     from domain.train.dataset import invalid_laya_rows
 
