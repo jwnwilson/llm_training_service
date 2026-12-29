@@ -62,6 +62,69 @@ def test_state_objects_are_sorted_nearest_first() -> None:
     assert state["stats"]["hunger"] == pytest.approx(0.9)
 
 
+def _stats_request(objects: list[SceneObject], **levels: float) -> InferenceRequest:
+    base = {"hunger": 0.1, "boredom": 0.1, "social": 0.1, "toilet": 0.1, "tiredness": 0.1, **levels}
+    return InferenceRequest(scene=SceneData(objects=objects, tick=0), pet_stats=PetStats(**base))
+
+
+def test_state_ranks_needs_and_marks_urgency_and_reachability() -> None:
+    req = _stats_request([SceneObject(id="p1", type="player", distance=3.0)], social=0.7, hunger=0.8, toilet=0.2)
+    state = state_from_request(req)
+
+    assert [n["need"] for n in state["needs_ranked"]][:3] == ["hunger", "social", "toilet"]
+    hunger, social = state["needs_ranked"][0], state["needs_ranked"][1]
+    assert hunger == {"need": "hunger", "level": 0.8, "urgent": True, "can_be_met_here": False}
+    assert social["urgent"] and social["can_be_met_here"]
+    # Hunger is the most urgent need but there is no bowl, so the pet cannot act on it.
+    assert state["most_urgent_need"] == "hunger"
+    assert state["most_urgent_need_can_be_met_here"] is False
+
+
+def test_state_reports_no_urgent_need_below_the_threshold() -> None:
+    state = state_from_request(_stats_request([], boredom=0.49))
+    assert state["most_urgent_need"] == "none"
+    assert state["most_urgent_need_can_be_met_here"] is False
+
+
+def test_state_breaks_ties_in_the_labellers_order() -> None:
+    state = state_from_request(_stats_request([], tiredness=0.9, social=0.9))
+    assert state["needs_ranked"][0]["need"] == "tiredness"
+
+
+def test_toilet_can_always_be_met() -> None:
+    state = state_from_request(_stats_request([], toilet=0.95))
+    assert state["most_urgent_need"] == "toilet"
+    assert state["most_urgent_need_can_be_met_here"] is True
+
+
+def test_state_lists_the_nearest_object_of_each_type() -> None:
+    req = _stats_request([
+        SceneObject(id="p-far", type="player", distance=20.0),
+        SceneObject(id="p-near", type="player", distance=2.25),
+        SceneObject(id="bowl_01", type="bowl", distance=7.0),
+    ])
+    assert state_from_request(req)["nearest"] == {
+        "player": {"id": "p-near", "distance": 2.2},
+        "bowl": {"id": "bowl_01", "distance": 7.0},
+    }
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_derived_fields_agree_with_the_labeller(seed: int) -> None:
+    """The most urgent need the state reports is exactly what the labeller acts on."""
+    from domain.train.dataset import make_game_request
+
+    rng = random.Random(seed)
+    for _ in range(200):
+        req, gold, dominant = make_game_request(rng)
+        state = state_from_request(req)
+        if gold.action in (Action.IDLE, Action.EXPLORE):
+            assert not state["most_urgent_need_can_be_met_here"]
+        else:
+            assert state["most_urgent_need"] == dominant
+            assert state["most_urgent_need_can_be_met_here"]
+
+
 def test_to_laya_row_without_group_is_one_hot() -> None:
     req = _request([SceneObject(id="b1", type="bowl", distance=1.0)])
     row = to_laya_row(req, Action.EAT)

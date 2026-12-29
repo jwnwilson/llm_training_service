@@ -354,17 +354,87 @@ def validate_jsonl(path: Path) -> dict[str, int]:
 # ---------------------------------------------------------------------------
 
 
-def make_laya_row(rng: random.Random, dominant: str | None = None) -> dict:
+# ---------------------------------------------------------------------------
+# Game-like requests (what the aipet server actually sends)
+# ---------------------------------------------------------------------------
+
+# The aipet scene: fixed world objects plus players/pets named by session id, all within
+# SCENE_RADIUS = 30 of the pet (apps/server/src/services/AIBehaviourService.ts).
+_GAME_WORLD_OBJECTS = (("bowl", "bowl_01"), ("bed", "bed_01"), ("toy", "toy_01"))
+_GAME_SCENE_RADIUS = 30.0
+_SESSION_ID_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+
+
+def _session_id(rng: random.Random) -> str:
+    return "".join(rng.choice(_SESSION_ID_CHARS) for _ in range(9))
+
+
+def _game_stats(rng: random.Random) -> PetStats:
+    """Stats as they occur in play: needs drift up together, so ties and near-ties are common."""
+    pattern = rng.random()
+    if pattern < 0.30:      # independent levels
+        values = {n: rng.random() for n in STAT_NAMES}
+    elif pattern < 0.50:    # everything drifting in the middle, often just under/over the threshold
+        values = {n: rng.uniform(0.15, 0.65) for n in STAT_NAMES}
+    elif pattern < 0.75:    # two needs competing closely
+        top = rng.uniform(0.5, 1.0)
+        first, second = rng.sample(STAT_NAMES, 2)
+        values = {n: rng.uniform(0.0, top) for n in STAT_NAMES}
+        values[first], values[second] = top, max(0.0, top - rng.uniform(0.0, 0.1))
+    elif pattern < 0.90:    # one need clearly ahead
+        values = {n: rng.uniform(0.0, 0.45) for n in STAT_NAMES}
+        values[rng.choice(STAT_NAMES)] = rng.uniform(0.55, 1.0)
+    else:                   # just woken / just fed: nothing urgent
+        values = {n: rng.uniform(0.0, 0.5) for n in STAT_NAMES}
+    return PetStats(**{n: round(min(max(v, 0.0), 1.0), 4) for n, v in values.items()})
+
+
+def _game_scene(rng: random.Random, tick: int) -> SceneData:
+    """The world objects, players and other pets that happen to be within range."""
+    def dist() -> float:
+        return round(rng.uniform(0.5, _GAME_SCENE_RADIUS), 6)
+
+    objects = [SceneObject(id=oid, type=t, distance=dist()) for t, oid in _GAME_WORLD_OBJECTS if rng.random() < 0.8]
+    objects += [SceneObject(id=_session_id(rng), type="player", distance=dist()) for _ in range(rng.choice((0, 1, 1, 1, 2)))]
+    objects += [SceneObject(id=_session_id(rng), type="pet", distance=dist()) for _ in range(rng.choice((0, 0, 0, 1)))]
+    rng.shuffle(objects)
+    return SceneData(objects=objects, tick=tick)
+
+
+def make_game_request(rng: random.Random) -> tuple[InferenceRequest, InferenceResponse, str]:
+    """A game-like (request, gold response, dominant stat) triple, labelled by ``label``."""
+    request = InferenceRequest(scene=_game_scene(rng, rng.randint(0, 10_000)), pet_stats=_game_stats(rng))
+    stats = request.pet_stats
+    levels = {n: getattr(stats, n) for n in ("hunger", "tiredness", "boredom", "social", "toilet")}
+    dominant = max(levels, key=lambda n: levels[n])  # same tie order as label()
+    return request, label(request, rng=rng), dominant
+
+
+# Share of Laya rows drawn from game-like requests; the rest come from the original generator,
+# which covers the extremes (one need far ahead, required objects absent).
+GAME_LIKE_FRACTION = 0.75
+
+
+def make_laya_row(rng: random.Random, dominant: str | None = None, game_like: bool = False) -> dict:
     """One Laya typed-decision row; gold is spread over the labeller's equivalence group."""
     from domain.laya_decisions import to_laya_row
 
-    request, response, dominant = make_labelled_request(rng, dominant)
+    if game_like:
+        request, response, dominant = make_game_request(rng)
+    else:
+        request, response, dominant = make_labelled_request(rng, dominant)
     return to_laya_row(request, response.action, label_group(response, dominant))
 
 
-def generate_laya_rows(n: int, rng: random.Random) -> list[dict]:
-    """n Laya rows, stratified over dominant stats like ``generate_examples``."""
-    rows = [make_laya_row(rng, dominant=STAT_NAMES[i % len(STAT_NAMES)]) for i in range(n)]
+def generate_laya_rows(n: int, rng: random.Random, game_like_fraction: float = GAME_LIKE_FRACTION) -> list[dict]:
+    """n Laya rows: mostly game-like, the rest stratified over dominant stats.
+
+    The training job holds out a slice of these rows for the export gate, so the gate is
+    scored on the same realistic mix the pet will meet in play.
+    """
+    n_game = round(n * game_like_fraction)
+    rows = [make_laya_row(rng, game_like=True) for _ in range(n_game)]
+    rows += [make_laya_row(rng, dominant=STAT_NAMES[i % len(STAT_NAMES)]) for i in range(n - n_game)]
     rng.shuffle(rows)
     return rows
 
