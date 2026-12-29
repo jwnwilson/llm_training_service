@@ -594,7 +594,8 @@ def train(
             per_device_train_batch_size=effective_batch,
             per_device_eval_batch_size=(8 if use_cuda else effective_batch) if _has_eval else None,
             gradient_accumulation_steps=grad_accum,
-            warmup_ratio=warmup_ratio,
+            # transformers 5.x dropped warmup_ratio; a float in [0, 1) warmup_steps is the ratio.
+            warmup_steps=warmup_ratio,
             lr_scheduler_type="cosine",
             weight_decay=0.01,
             fp16=use_fp16,
