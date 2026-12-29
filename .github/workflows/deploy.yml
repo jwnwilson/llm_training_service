@@ -20,6 +20,8 @@ env:
   ECR_EXPORT_REPOSITORY: llm-api-export
   ECR_TEMPORAL_UI_REPOSITORY: llm-api-temporal-ui
   ECR_RUNPOD_REPOSITORY: ${{ vars.ECR_RUNPOD_REPOSITORY }}
+  # The cluster has Raspberry Pi (arm64) and desktop (amd64) nodes.
+  CLUSTER_PLATFORMS: linux/amd64,linux/arm64
 
 jobs:
   # ── Changes: detect which images need rebuilding ──────────────────────────
@@ -93,7 +95,7 @@ jobs:
               - 'pyproject.toml'
               - 'uv.lock'
 
-  # ── Build: push ARM64 images to ECR ───────────────────────────────────────
+  # ── Build: push multi-arch images to ECR ─────────────────────────────────────
   build:
     needs: changes
     # Skip the entire build + deploy pipeline when no backend paths changed.
@@ -108,6 +110,12 @@ jobs:
       export_image: ${{ steps.export-image.outputs.image }}
       runpod_image: ${{ steps.runpod-image.outputs.image }}
     steps:
+      # Two architectures of the torch images need far more room than one.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          df -h /
+
       - uses: actions/checkout@v4
 
       - name: Configure AWS credentials via OIDC
@@ -135,13 +143,13 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       # ── Proxy API image (lightweight — no torch/llama-cpp) ─────────────────
-      - name: Build and push proxy API image (ARM64)
+      - name: Build and push proxy API image (AMD64 + ARM64)
         if: ${{ needs.changes.outputs.proxy == 'true' || github.event_name == 'workflow_dispatch' }}
         uses: docker/build-push-action@v5
         with:
           context: .
           file: docker/proxy/Dockerfile
-          platforms: linux/arm64
+          platforms: ${{ env.CLUSTER_PLATFORMS }}
           push: true
           tags: |
             ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_PROXY_REPOSITORY }}:${{ github.sha }}
@@ -163,13 +171,13 @@ jobs:
           fi
 
       # ── Inference worker image (heavy — llama-cpp-python cached at layer) ──
-      - name: Build and push inference worker image (ARM64)
+      - name: Build and push inference worker image (AMD64 + ARM64)
         if: ${{ needs.changes.outputs.inference == 'true' || github.event_name == 'workflow_dispatch' }}
         uses: docker/build-push-action@v5
         with:
           context: .
           file: docker/inference/Dockerfile
-          platforms: linux/arm64
+          platforms: ${{ env.CLUSTER_PLATFORMS }}
           push: true
           tags: |
             ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_INFERENCE_REPOSITORY }}:${{ github.sha }}
@@ -191,13 +199,13 @@ jobs:
           fi
 
       # ── Training image (torch/transformers — k8s training Jobs) ──────────────
-      - name: Build and push training image (ARM64)
+      - name: Build and push training image (AMD64 + ARM64)
         if: ${{ needs.changes.outputs.training == 'true' || github.event_name == 'workflow_dispatch' }}
         uses: docker/build-push-action@v5
         with:
           context: .
           file: docker/training/Dockerfile
-          platforms: linux/arm64
+          platforms: ${{ env.CLUSTER_PLATFORMS }}
           push: true
           tags: |
             ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_TRAINING_REPOSITORY }}:${{ github.sha }}
@@ -219,13 +227,13 @@ jobs:
           fi
 
       # ── Export image (llama.cpp pre-built — k8s GGUF-export Jobs) ────────
-      - name: Build and push export image (ARM64)
+      - name: Build and push export image (AMD64 + ARM64)
         if: ${{ needs.changes.outputs.export == 'true' || github.event_name == 'workflow_dispatch' }}
         uses: docker/build-push-action@v5
         with:
           context: .
           file: docker/export/Dockerfile
-          platforms: linux/arm64
+          platforms: ${{ env.CLUSTER_PLATFORMS }}
           push: true
           tags: |
             ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_EXPORT_REPOSITORY }}:${{ github.sha }}

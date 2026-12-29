@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # Training image — torch/transformers for fine-tuning on k8s batch Jobs.
 # Does NOT include llama-cpp-python (that lives in the inference image).
-# Built for linux/arm64 to match the Raspberry Pi 5 cluster.
+# Built for linux/arm64 (Raspberry Pi 5) and linux/amd64 (desktop) cluster nodes.
 #
 # Environment variables expected at runtime (set by K8sTrainingAdapter):
 #   JOB_TYPE=train, RUN_ID, TRAIN_DATA_KEY, EVAL_DATA_KEY, MODEL,
