@@ -29,6 +29,7 @@ export interface TrainingModel extends TrainingModelConfig {
   id: string
   created_at: string
   updated_at: string
+  model_kind?: 'llm' | 'laya'  // derived by the API from base_model
   inference_status?: 'unloaded' | 'ready'
 }
 

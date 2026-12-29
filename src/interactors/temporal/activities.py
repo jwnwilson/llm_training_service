@@ -92,6 +92,8 @@ class DatasetConfig:
     upload_to_storage: bool = False
     # DB run ID — used to derive the canonical S3 key: dataset/runs/{run_id}/train.jsonl
     run_id: str = ""
+    # "laya" → Laya typed-decision rows; "" → prompt/completion pairs for causal LMs.
+    model_kind: str = ""
 
 
 @dataclass
@@ -247,14 +249,17 @@ async def _poll_local_progress(run_id: str, output_dir: str, interval: int = 30)
 
 @activity.defn
 async def generate_dataset_activity(config: DatasetConfig) -> DatasetPaths:
-    from domain.train.dataset import generate
+    from domain.train.dataset import generate, generate_laya
+
+    # Same signature: Laya typed-decision rows instead of prompt/completion pairs.
+    generator = generate_laya if config.model_kind == "laya" else generate
 
     loop = asyncio.get_event_loop()
     heartbeat_task = asyncio.ensure_future(_heartbeat_loop("generate_dataset"))
     try:
         ok = await loop.run_in_executor(
             None,
-            lambda: generate(
+            lambda: generator(
                 data_dir=Path(config.data_dir),
                 train_size=config.train_size,
                 eval_size=config.eval_size,
@@ -741,57 +746,47 @@ def _laya_gate_blocker(run_id: str) -> str | None:
 @dataclass
 class LayaEvalConfig:
     run_id: str = ""      # pipeline run id: the checkpoint lives under workflow/{run_id}/checkpoint/
-    eval_key: str = ""    # storage key of the Laya eval rows (JSONL)
 
 
-def _run_laya_eval_sync(config: LayaEvalConfig) -> None:
-    import os
-    import tempfile
-
-    import httpx
-
-    from adapters.inference_laya import systemone_action_probabilities
-    from domain.train.laya_eval import run_laya_eval
+def _read_laya_eval(run_id: str) -> dict:
+    """The laya_eval.json the training job wrote beside the checkpoint."""
     from domain.train.laya_gate import LAYA_EVAL_FILE
 
-    base_url = os.getenv("LAYA_EVAL_URL", "")
-    if not base_url:
-        raise ApplicationError("Laya eval: LAYA_EVAL_URL is not set")
-    if not config.eval_key:
-        raise ApplicationError("Laya eval: no eval_key to score the model on")
-
-    storage = _get_storage()
-    prefix = f"workflow/{config.run_id}/checkpoint/"
-    report_text = storage.read_text(prefix + "train_report.json")
-    if not report_text:
-        raise ApplicationError("Laya eval: train_report.json is missing from the checkpoint")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_path = Path(tmp)
-        eval_path = tmp_path / "eval.jsonl"
-        storage.download(config.eval_key, eval_path)
-        out_path = tmp_path / LAYA_EVAL_FILE
-        with httpx.Client(timeout=30.0) as client:
-            run_laya_eval(
-                eval_path,
-                lambda row: systemone_action_probabilities(client, base_url, row),
-                json.loads(report_text),
-                out_path,
-            )
-        storage.upload(out_path, prefix + LAYA_EVAL_FILE)
+    if not run_id:
+        raise ApplicationError("Laya eval: no pipeline run id to read laya_eval.json from", non_retryable=True)
+    text = _get_storage().read_text(f"workflow/{run_id}/checkpoint/{LAYA_EVAL_FILE}")
+    if not text:
+        raise ApplicationError(
+            f"Laya eval: {LAYA_EVAL_FILE} is missing — the training job did not score the checkpoint",
+            non_retryable=True,
+        )
+    try:
+        summary = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ApplicationError(f"Laya eval: {LAYA_EVAL_FILE} is not valid JSON: {exc}", non_retryable=True) from exc
+    if summary.get("group_accuracy") is None or summary.get("ece") is None:
+        raise ApplicationError(f"Laya eval: {LAYA_EVAL_FILE} lacks group_accuracy or ece", non_retryable=True)
+    return summary
 
 
 @activity.defn
-async def laya_eval_activity(config: LayaEvalConfig) -> None:
-    """Score a Laya checkpoint and write laya_eval.json beside it (ROS-60)."""
+async def laya_eval_activity(config: LayaEvalConfig) -> EvalResult:
+    """Report the Laya training job's held-out score as the run's eval result (ROS-60).
+
+    The training job holds out part of the data, scores the fine-tuned checkpoint on it and
+    writes laya_eval.json beside the checkpoint (domain.train.laya_trainer). Group accuracy is
+    the run's valid_pct; the run passes eval when the Laya export gate passes.
+    """
+    from domain.train.laya_gate import laya_gate_passes
+
     loop = asyncio.get_event_loop()
-    try:
-        await loop.run_in_executor(None, lambda: _run_laya_eval_sync(config))
-    except ApplicationError:
-        raise
-    except Exception as exc:
-        raise ApplicationError(f"Laya eval failed: {exc}") from exc
-    activity.logger.info("Laya eval written  run_id=%s", config.run_id)
+    summary = await loop.run_in_executor(None, lambda: _read_laya_eval(config.run_id))
+    group_acc, ece = float(summary["group_accuracy"]), float(summary["ece"])
+    passed = laya_gate_passes(group_acc, ece)
+    activity.logger.info(
+        "Laya eval  run_id=%s  group_accuracy=%.4f  ece=%.4f  passed=%s", config.run_id, group_acc, ece, passed,
+    )
+    return EvalResult(valid_pct=group_acc, passed=passed)
 
 
 @activity.defn

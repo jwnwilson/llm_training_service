@@ -37,6 +37,22 @@ RUN cmake -S /llama.cpp -B /llama.cpp/build \
         -DBUILD_SHARED_LIBS=OFF \
     && cmake --build /llama.cpp/build --config Release --target llama-quantize -j$(nproc)
 
+# ── Stage 1b: Laya GGUF converter ──────────────────────────────────────────
+# Laya decision checkpoints (laya.train.finetune) need a much newer converter than the
+# tag above. Pinned to the revision of the llama.cpp server image that serves Laya
+# (b13741, infra/k8s/laya/deployment.yaml) so exported GGUFs match the server reading them.
+# Python only: the converter writes q8_0 directly, so nothing is compiled.
+FROM python:3.12-slim AS laya-converter
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+ARG LLAMA_CPP_LAYA_REV=96585a55b40f7262bffabb0093e13ed3de24f4e7
+RUN git init -q /src && cd /src \
+    && git remote add origin https://github.com/ggml-org/llama.cpp.git \
+    && git fetch -q --depth=1 origin ${LLAMA_CPP_LAYA_REV} \
+    && git checkout -q FETCH_HEAD \
+    && mkdir /llama.cpp-laya \
+    && cp -r convert_hf_to_gguf.py conversion gguf-py /llama.cpp-laya/
+
 # ── Stage 2: build Python virtualenv ───────────────────────────────────────
 FROM python:3.12-slim AS py-builder
 RUN pip install --no-cache-dir uv
@@ -57,6 +73,8 @@ WORKDIR /app
 
 # llama.cpp: Python scripts (convert_hf_to_gguf.py) + compiled binary
 COPY --from=llama-builder /llama.cpp /llama.cpp
+# Laya converter (convert_hf_to_gguf.py + conversion/ + gguf-py/)
+COPY --from=laya-converter /llama.cpp-laya /llama.cpp-laya
 
 # Python virtualenv
 COPY --from=py-builder /app/.venv ./.venv
@@ -68,5 +86,6 @@ ENV PATH="/app/.venv/bin:$PATH"
 ENV PYTHONPATH=/app/src
 # Tells domain.train.export where to find llama.cpp tools at runtime.
 ENV LLAMA_CPP_DIR=/llama.cpp
+ENV LLAMA_CPP_LAYA_DIR=/llama.cpp-laya
 
 CMD ["python", "-m", "interactors.cli.training.remote_worker"]

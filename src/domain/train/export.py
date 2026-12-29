@@ -187,6 +187,34 @@ def _run(cmd: list[str], description: str) -> None:
         sys.exit(1)
 
 
+LAYA_OUTTYPE = "q8_0"
+
+
+def is_laya_checkpoint(checkpoint: Path) -> bool:
+    """True for a ``laya.train.finetune`` checkpoint (decision model, not a causal LM)."""
+    return (checkpoint / "rl_agent_config.json").is_file() and (checkpoint / "encoder" / "config.json").is_file()
+
+
+def export_laya(checkpoint: Path, output: Path, converter_dir: Path, outtype: str = LAYA_OUTTYPE) -> None:
+    """Convert a Laya checkpoint straight to a GGUF llama-server serves on /v1/systemone.
+
+    ``converter_dir`` is a llama.cpp checkout new enough to know ModernBert decision models
+    (``convert_hf_to_gguf.py`` + ``conversion/`` + ``gguf-py/``). The converter writes q8_0
+    itself, so no llama-quantize build is needed.
+    """
+    convert_script = converter_dir / "convert_hf_to_gguf.py"
+    if not convert_script.exists():
+        raise RuntimeError(f"Laya GGUF converter not found at {convert_script}")
+    if not is_laya_checkpoint(checkpoint):
+        raise RuntimeError(f"{checkpoint} is not a Laya checkpoint (rl_agent_config.json + encoder/)")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    _run(
+        [sys.executable, str(convert_script), str(checkpoint), "--outfile", str(output), "--outtype", outtype],
+        description=f"Converting Laya checkpoint → {outtype} GGUF: {output}",
+    )
+    log.info("Laya export complete  output=%s  size=%.1f MB", output, output.stat().st_size / (1024 ** 2))
+
+
 def export(
     checkpoint: Path,
     output: Path,

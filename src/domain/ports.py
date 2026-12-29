@@ -390,8 +390,13 @@ class PodLifecyclePort(ABC):
     """Abstract interface for managing inference pod lifecycle."""
 
     @abstractmethod
-    def create_pod(self, pod_name: str, model_id: str, model_path: str, namespace: str = "default") -> str:
-        """Create the inference pod and paired Service. Return pod_name."""
+    def create_pod(
+        self, pod_name: str, model_id: str, model_path: str, namespace: str = "default", model_kind: str = ""
+    ) -> str:
+        """Create the inference pod and paired Service. Return pod_name.
+
+        ``model_kind`` is ``"laya"`` for Laya decision GGUFs (served by llama-server), else causal LM.
+        """
 
     @abstractmethod
     def pod_status(self, pod_name: str, namespace: str = "default") -> Literal["pending", "running", "failed", "unknown"]:

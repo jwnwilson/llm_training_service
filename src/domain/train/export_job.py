@@ -34,6 +34,8 @@ class ExportJobConfig:
 
     quantize: str = "Q4_K_M"
     llama_cpp_dir: Path = field(default_factory=lambda: Path("/llama.cpp"))
+    # Newer llama.cpp converter for Laya decision checkpoints (the pinned /llama.cpp predates them).
+    laya_converter_dir: Path = field(default_factory=lambda: Path("/llama.cpp-laya"))
 
 
 def run_export(storage: StoragePort, config: ExportJobConfig, work_dir: Path) -> None:
@@ -65,8 +67,11 @@ def run_export(storage: StoragePort, config: ExportJobConfig, work_dir: Path) ->
     log.info("downloading checkpoint  prefix=%s", config.checkpoint_s3_prefix)
     storage.download_directory(config.checkpoint_s3_prefix, checkpoint_dir)
 
+    from domain.train.export import is_laya_checkpoint
+
+    laya = is_laya_checkpoint(checkpoint_dir)
     config_json = checkpoint_dir / "config.json"
-    if not config_json.exists():
+    if not laya and not config_json.exists():
         files = list(checkpoint_dir.rglob("*"))
         raise RuntimeError(
             f"Checkpoint download incomplete: config.json not found in {checkpoint_dir}. "
@@ -81,14 +86,19 @@ def run_export(storage: StoragePort, config: ExportJobConfig, work_dir: Path) ->
     )
 
     # 2. Export to GGUF — lazy import keeps heavy deps out of module-load time
-    from domain.train.export import export as export_gguf
-    log.info("exporting  quantize=%s  llama_cpp_dir=%s", config.quantize, config.llama_cpp_dir)
-    export_gguf(
-        checkpoint=checkpoint_dir,
-        output=gguf_output,
-        quantize=config.quantize,
-        llama_cpp_dir=config.llama_cpp_dir,
-    )
+    if laya:
+        from domain.train.export import export_laya
+        log.info("exporting Laya checkpoint  converter=%s", config.laya_converter_dir)
+        export_laya(checkpoint=checkpoint_dir, output=gguf_output, converter_dir=config.laya_converter_dir)
+    else:
+        from domain.train.export import export as export_gguf
+        log.info("exporting  quantize=%s  llama_cpp_dir=%s", config.quantize, config.llama_cpp_dir)
+        export_gguf(
+            checkpoint=checkpoint_dir,
+            output=gguf_output,
+            quantize=config.quantize,
+            llama_cpp_dir=config.llama_cpp_dir,
+        )
     log.info("GGUF written  size=%.1f MB", gguf_output.stat().st_size / 1024 ** 2)
 
     storage.write_bytes(

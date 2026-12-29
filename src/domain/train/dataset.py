@@ -354,6 +354,60 @@ def validate_jsonl(path: Path) -> dict[str, int]:
 # ---------------------------------------------------------------------------
 
 
+def make_laya_row(rng: random.Random, dominant: str | None = None) -> dict:
+    """One Laya typed-decision row; gold is spread over the labeller's equivalence group."""
+    from domain.laya_decisions import to_laya_row
+
+    request, response, dominant = make_labelled_request(rng, dominant)
+    return to_laya_row(request, response.action, label_group(response, dominant))
+
+
+def generate_laya_rows(n: int, rng: random.Random) -> list[dict]:
+    """n Laya rows, stratified over dominant stats like ``generate_examples``."""
+    rows = [make_laya_row(rng, dominant=STAT_NAMES[i % len(STAT_NAMES)]) for i in range(n)]
+    rng.shuffle(rows)
+    return rows
+
+
+def invalid_laya_rows(rows: list[dict], question_id: str = "action") -> list[str]:
+    """Why each malformed row is unusable; empty when every row is a valid training row."""
+    problems: list[str] = []
+    for i, row in enumerate(rows):
+        try:
+            options = set(row["questions"][question_id]["criteria"])
+            gold = row["gold"][question_id]["probabilities"]
+        except (KeyError, TypeError) as exc:
+            problems.append(f"row {i}: missing {exc}")
+            continue
+        if not gold or not set(gold) <= options:
+            problems.append(f"row {i}: gold options {sorted(gold)} not in criteria {sorted(options)}")
+        elif abs(sum(gold.values()) - 1.0) > 1e-6:
+            problems.append(f"row {i}: gold probabilities sum to {sum(gold.values()):.4f}")
+    return problems
+
+
+def generate_laya(
+    data_dir: Path = Path("data"),
+    train_size: int = TRAIN_SIZE,
+    eval_size: int = EVAL_SIZE,
+    seed: int = SEED,
+) -> bool:
+    """Generate Laya train/eval rows as JSONL. Returns True when every row is valid."""
+    from domain.laya_decisions import write_laya_jsonl
+
+    rng = random.Random(seed)
+    ok = True
+    for name, size in (("train", train_size), ("eval", eval_size)):
+        rows = generate_laya_rows(size, rng)
+        problems = invalid_laya_rows(rows)
+        for problem in problems[:10]:
+            log.warning("%s.jsonl %s", name, problem)
+        ok = ok and not problems
+        written = write_laya_jsonl(data_dir / f"{name}.jsonl", rows)
+        log.info("Written %d Laya rows → %s", written, data_dir / f"{name}.jsonl")
+    return ok
+
+
 def generate(
     data_dir: Path = Path("data"),
     train_size: int = TRAIN_SIZE,
