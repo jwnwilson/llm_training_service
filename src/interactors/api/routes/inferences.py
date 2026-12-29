@@ -13,9 +13,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from domain.models import InferenceInstance, InferenceInstanceConfig, InferenceRequest, InferenceResponse, InferenceStatus, PaginatedResponse
-from domain.ports import InferenceStorePort, PodLifecyclePort
+from domain.laya_models import ModelKind
+from domain.ports import InferenceStorePort, ModelStorePort, PodLifecyclePort
 from interactors.api.auth import require_approved
-from interactors.api.deps import get_inference_store, get_pod_adapter
+from interactors.api.deps import get_inference_store, get_model_store, get_pod_adapter
 
 log = logging.getLogger(__name__)
 
@@ -26,6 +27,12 @@ router = APIRouter(
     tags=["inferences"],
     dependencies=[Depends(require_approved)],
 )
+
+
+def _model_kind(model_store: ModelStorePort, model_id: str) -> ModelKind:
+    """The kind of model an instance serves; instances of deleted models are treated as LLMs."""
+    model = model_store.get(model_id)
+    return model.model_kind if model is not None else "llm"
 
 
 @router.get("", response_model=PaginatedResponse[InferenceInstance])
@@ -66,10 +73,12 @@ async def start_instance(
     instance_id: str,
     store: InferenceStorePort = Depends(get_inference_store),
     pod_adapter: PodLifecyclePort = Depends(get_pod_adapter),
+    model_store: ModelStorePort = Depends(get_model_store),
 ) -> InferenceInstance:
     instance = store.get(instance_id)
     if instance is None:
         raise HTTPException(status_code=404, detail="Inference instance not found")
+    kind = _model_kind(model_store, instance.model_id)
 
     updated = store.update_status(instance_id, InferenceStatus.INITIALIZING)
     if updated is None:
@@ -89,6 +98,7 @@ async def start_instance(
                 model_id=with_pod.model_id,
                 model_path=with_pod.model_path,
                 namespace=with_pod.pod_namespace,
+                model_kind="laya" if kind == "laya" else "",
             )
         except Exception:
             log.exception("Failed to create pod for instance %s", instance_id)
@@ -160,6 +170,7 @@ async def infer(
     instance_id: str,
     request: InferenceRequest,
     store: InferenceStorePort = Depends(get_inference_store),
+    model_store: ModelStorePort = Depends(get_model_store),
 ) -> InferenceResponse:
     instance = store.get(instance_id)
     if instance is None:
@@ -171,6 +182,17 @@ async def infer(
         )
 
     store.update_last_used(instance_id)
+
+    if _model_kind(model_store, instance.model_id) == "laya":
+        # Laya pods run llama-server; the adapter asks /v1/systemone and maps the answer
+        # onto the pet contract (nearest valid target, IDLE on any failure).
+        from adapters.inference_laya import LayaInferenceAdapter
+
+        base_url = os.getenv("LAYA_WORKER_URL") or (
+            f"http://{instance.pod_name}.{instance.pod_namespace}.svc.cluster.local:8080"
+        )
+        adapter = LayaInferenceAdapter(base_url=base_url, timeout=30.0)
+        return await asyncio.to_thread(adapter.infer, request)
 
     worker_url = os.getenv("INFERENCE_WORKER_URL") or (
         f"http://{instance.pod_name}.{instance.pod_namespace}.svc.cluster.local:8080/infer"

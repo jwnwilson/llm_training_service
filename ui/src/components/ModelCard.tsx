@@ -2,6 +2,7 @@ import { Play, Pencil } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { TrainingModel } from '@/types'
 import { Button } from './ui/button'
+import { modelKindOf } from '@/lib/modelKinds'
 
 interface ModelCardProps {
   model: TrainingModel
@@ -21,11 +22,18 @@ export function ModelCard({ model, onTrigger, isTriggering = false }: ModelCardP
           <span className="font-['IBM_Plex_Mono'] text-[0.65rem] uppercase tracking-[0.14em] text-[#6b6b6b]">
             Model · <span className="text-[#1a1a1a]">{model.base_model.split('/').pop() ?? model.base_model}</span>
           </span>
-          {model.is_active && (
-            <span className="font-['IBM_Plex_Mono'] text-[0.6rem] uppercase tracking-[0.14em] text-[#2d6a4f] border border-[#2d6a4f] px-1.5 py-[1px] rounded-[2px]">
-              Active
-            </span>
-          )}
+          <span className="flex items-center gap-1.5">
+            {modelKindOf(model.base_model) === 'laya' && (
+              <span className="font-['IBM_Plex_Mono'] text-[0.6rem] uppercase tracking-[0.14em] text-[#1d4e89] border border-[#1d4e89] px-1.5 py-[1px] rounded-[2px]">
+                Laya
+              </span>
+            )}
+            {model.is_active && (
+              <span className="font-['IBM_Plex_Mono'] text-[0.6rem] uppercase tracking-[0.14em] text-[#2d6a4f] border border-[#2d6a4f] px-1.5 py-[1px] rounded-[2px]">
+                Active
+              </span>
+            )}
+          </span>
         </div>
         <h3 className="font-['DM_Serif_Display'] text-[1.5rem] leading-tight text-[#1a1a1a] mb-2">
           <Link to={`/models/${model.id}`} className="hover:underline decoration-[#1a1a1a] underline-offset-4">

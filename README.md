@@ -70,6 +70,25 @@ Pipeline stages:
 
 Workflow UI: http://localhost:8233
 
+### Laya decision models
+
+A model whose base model is a Laya checkpoint (`laya-typed-decisions`, `laya`, `laya-multilingual`)
+trains through the same workflow with Laya-specific stages. Create one in the UI with
+**New model → Model type: Laya decision model**.
+
+| Stage | Laya behaviour |
+|-------|----------------|
+| Generate dataset | Laya typed-decision rows (`domain.laya_decisions.to_laya_row`), gold spread over equivalent actions |
+| Fine-tune | `laya.train.finetune` on 90% of the rows; the checkpoint is scored on the held-out 10% → `laya_eval.json` |
+| Evaluate | `laya_eval_activity` reports held-out group accuracy as the run's score |
+| Export GGUF | Only if group accuracy ≥ 0.85 and ECE ≤ 0.15; converted to q8_0 with `/llama.cpp-laya` |
+| Inference | Instances run upstream `llama-server` (`/v1/systemone`); `/api/inferences/{id}/infer` keeps the pet contract |
+
+Laya fine-tunes a ~400M-parameter encoder, so train on a GPU backend (`runpod` or `vastai`).
+`k8s` works but runs on the Pi CPUs; other backends are rejected. To use a trained model in the
+aipet, start its inference instance and point `AIPET_LLM_INFER_PATH` at
+`/api/inferences/{instance_id}/infer`.
+
 ## Manual training commands
 
 ```bash

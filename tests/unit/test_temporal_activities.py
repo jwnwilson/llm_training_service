@@ -1327,69 +1327,65 @@ async def test_smollm_export_does_not_read_laya_gate_inputs(mock_storage):
 
 
 # ---------------------------------------------------------------------------
-# laya_eval_activity — the Laya eval step writes laya_eval.json (ROS-60)
+# laya_eval_activity — reports the training job's held-out Laya score (ROS-60)
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture()
-def laya_eval_env(mock_storage, monkeypatch):
-    """Storage holding a train_report.json and an eval file; LAYA_EVAL_URL set; predictions pass."""
-    monkeypatch.setenv("LAYA_EVAL_URL", "http://laya.test")
-    report = {"after": {"ece": 0.12}}
-    mock_storage.read_text.side_effect = lambda key, **_: json.dumps(report) if key.endswith("train_report.json") else ""
-
-    def download(key, dest):
-        Path(dest).write_text(json.dumps({"state": {}, "questions": {}, "gold": {"action": {"probabilities": {"EAT": 1.0}}}}) + "\n")
-
-    mock_storage.download.side_effect = download
-    uploads: dict = {}
-
-    def upload(local_path, key):
-        uploads["key"] = key
-        uploads["summary"] = json.loads(Path(local_path).read_text())
-
-    mock_storage.upload.side_effect = upload
-    uploads["mock"] = mock_storage
-    return uploads
+def _laya_eval_storage(mock_storage, text: str) -> None:
+    mock_storage.read_text.side_effect = lambda key, **_: text if key == _LAYA_EVAL_KEY else ""
 
 
 @pytest.mark.asyncio
-async def test_laya_eval_activity_writes_laya_eval_json_with_gate_keys(laya_eval_env):
+async def test_laya_eval_activity_reports_group_accuracy_and_gate_pass(mock_storage):
     from interactors.temporal.activities import LayaEvalConfig, laya_eval_activity
 
-    with patch("adapters.inference_laya.systemone_action_probabilities", return_value={"EAT": 0.9, "IDLE": 0.1}):
-        await ENV.run(laya_eval_activity, LayaEvalConfig(run_id="r1", eval_key="dataset/x/eval.jsonl"))
+    _laya_eval_storage(mock_storage, json.dumps({"group_accuracy": 0.91, "ece": 0.05, "n_rows": 200}))
+    result = await ENV.run(laya_eval_activity, LayaEvalConfig(run_id="r1"))
 
-    assert laya_eval_env["key"] == "workflow/r1/checkpoint/laya_eval.json"
-    summary = laya_eval_env["summary"]
-    assert set(summary) >= {"group_accuracy", "ece", "n_rows"}
-    assert summary["group_accuracy"] == 1.0
-    assert summary["ece"] == 0.12
+    assert result.valid_pct == 0.91
+    assert result.passed is True
+    mock_storage.read_text.assert_called_with(_LAYA_EVAL_KEY)
 
 
 @pytest.mark.asyncio
-async def test_laya_eval_activity_requires_url_eval_key_and_report(laya_eval_env, monkeypatch):
+async def test_laya_eval_activity_fails_the_eval_when_the_gate_fails(mock_storage):
     from interactors.temporal.activities import LayaEvalConfig, laya_eval_activity
 
-    monkeypatch.delenv("LAYA_EVAL_URL")
-    with pytest.raises(ApplicationError, match="LAYA_EVAL_URL"):
-        await ENV.run(laya_eval_activity, LayaEvalConfig(run_id="r1", eval_key="k"))
+    _laya_eval_storage(mock_storage, json.dumps({"group_accuracy": 0.95, "ece": 0.4}))
+    result = await ENV.run(laya_eval_activity, LayaEvalConfig(run_id="r1"))
 
-    monkeypatch.setenv("LAYA_EVAL_URL", "http://laya.test")
-    with pytest.raises(ApplicationError, match="no eval_key"):
-        await ENV.run(laya_eval_activity, LayaEvalConfig(run_id="r1", eval_key=""))
-
-    laya_eval_env["mock"].read_text.side_effect = lambda key, **_: ""
-    with pytest.raises(ApplicationError, match="train_report.json is missing"):
-        await ENV.run(laya_eval_activity, LayaEvalConfig(run_id="r1", eval_key="k"))
-    laya_eval_env["mock"].upload.assert_not_called()
+    assert result.valid_pct == 0.95
+    assert result.passed is False
 
 
 @pytest.mark.asyncio
-async def test_laya_eval_activity_surfaces_predict_failures_and_writes_nothing(laya_eval_env):
+@pytest.mark.parametrize(
+    ("text", "run_id", "match"),
+    [
+        ("", "r1", "missing"),
+        ("{not json", "r1", "not valid JSON"),
+        (json.dumps({"group_accuracy": 0.9}), "r1", "lacks group_accuracy or ece"),
+        (json.dumps({"group_accuracy": 0.9, "ece": 0.1}), "", "no pipeline run id"),
+    ],
+)
+async def test_laya_eval_activity_rejects_unusable_summaries(mock_storage, text, run_id, match):
     from interactors.temporal.activities import LayaEvalConfig, laya_eval_activity
 
-    with patch("adapters.inference_laya.systemone_action_probabilities", side_effect=RuntimeError("server down")):
-        with pytest.raises(ApplicationError, match="Laya eval failed: server down"):
-            await ENV.run(laya_eval_activity, LayaEvalConfig(run_id="r1", eval_key="k"))
-    laya_eval_env["mock"].upload.assert_not_called()
+    _laya_eval_storage(mock_storage, text)
+    with pytest.raises(ApplicationError, match=match):
+        await ENV.run(laya_eval_activity, LayaEvalConfig(run_id=run_id))
+
+
+@pytest.mark.asyncio
+async def test_generate_dataset_activity_writes_laya_rows_for_laya_runs(tmp_path):
+    from interactors.temporal.activities import DatasetConfig, generate_dataset_activity
+
+    paths = await ENV.run(
+        generate_dataset_activity,
+        DatasetConfig(data_dir=str(tmp_path), train_size=25, eval_size=10, model_kind="laya"),
+    )
+
+    rows = [json.loads(line) for line in Path(paths.train).read_text().splitlines()]
+    assert len(rows) == 25
+    assert {"state", "questions", "gold"} <= set(rows[0])
+    assert len(Path(paths.eval).read_text().splitlines()) == 10

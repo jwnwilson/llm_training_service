@@ -61,6 +61,71 @@ def _aws_secret_env(region: str) -> list:
 # Inference pod adapter
 # ---------------------------------------------------------------------------
 
+# Upstream llama.cpp server (multi-arch, build b13741): serves Laya GGUFs on /v1/systemone.
+# Same pin as infra/k8s/laya/deployment.yaml; override with LAYA_SERVER_IMAGE.
+DEFAULT_LAYA_SERVER_IMAGE = (
+    "ghcr.io/ggml-org/llama.cpp@sha256:5ade354692800aee8e0892f0652f2c23dd14aa098409d7b9339a681576fb7f9f"
+)
+DEFAULT_AWS_CLI_IMAGE = "amazon/aws-cli:2.27.50"
+_LAYA_MODEL_PATH = "/models/model.gguf"
+
+
+def _health_probe(initial_delay_seconds: int) -> "k8s_client.V1Probe":
+    return k8s_client.V1Probe(
+        http_get=k8s_client.V1HTTPGetAction(path="/health", port=8080),
+        initial_delay_seconds=initial_delay_seconds,
+        period_seconds=5,
+    )
+
+
+def _llm_worker_spec(model_path: str, region: str) -> dict:
+    """Pod spec parts for a causal-LM GGUF: the Python inference worker loads it itself."""
+    image = os.environ.get("INFERENCE_WORKER_IMAGE", "llm-inference:latest")
+    return {
+        "containers": [
+            k8s_client.V1Container(
+                name="inference-worker",
+                image=image,
+                env=[
+                    k8s_client.V1EnvVar(name="GGUF_PATH", value=model_path),
+                    *_aws_secret_env(region),
+                ],
+                ports=[k8s_client.V1ContainerPort(container_port=8080)],
+                readiness_probe=_health_probe(10),
+            )
+        ],
+    }
+
+
+def _laya_server_spec(model_path: str, region: str) -> dict:
+    """Pod spec parts for a Laya GGUF: fetch it from S3, then serve it with llama-server."""
+    volume_mount = k8s_client.V1VolumeMount(name="models", mount_path="/models")
+    fetch = k8s_client.V1Container(
+        name="fetch-model",
+        image=os.environ.get("AWS_CLI_IMAGE", DEFAULT_AWS_CLI_IMAGE),
+        command=["sh", "-c"],
+        args=['aws s3 cp "s3://${AWS_S3_BUCKET}/${GGUF_PATH}" ' + _LAYA_MODEL_PATH + " --only-show-errors"],
+        env=[k8s_client.V1EnvVar(name="GGUF_PATH", value=model_path), *_aws_secret_env(region)],
+        volume_mounts=[volume_mount],
+    )
+    server = k8s_client.V1Container(
+        name="laya-server",
+        image=os.environ.get("LAYA_SERVER_IMAGE", DEFAULT_LAYA_SERVER_IMAGE),
+        args=["-m", _LAYA_MODEL_PATH, "--host", "0.0.0.0", "--port", "8080", "-c", "2048", "--threads", "4"],
+        ports=[k8s_client.V1ContainerPort(container_port=8080)],
+        volume_mounts=[volume_mount],
+        readiness_probe=_health_probe(5),
+    )
+    return {
+        "init_containers": [fetch],
+        "containers": [server],
+        "volumes": [
+            k8s_client.V1Volume(
+                name="models", empty_dir=k8s_client.V1EmptyDirVolumeSource(size_limit="2Gi")
+            )
+        ],
+    }
+
 class K8sPodAdapter(PodLifecyclePort):
     """Real Kubernetes implementation using the kubernetes Python client."""
 
@@ -84,16 +149,25 @@ class K8sPodAdapter(PodLifecyclePort):
         model_id: str,
         model_path: str,
         namespace: str = "default",
+        model_kind: str = "",
     ) -> str:
-        """Create inference pod and a paired ClusterIP Service. Return pod_name."""
-        image = os.environ.get("INFERENCE_WORKER_IMAGE", "llm-inference:latest")
+        """Create inference pod and a paired ClusterIP Service. Return pod_name.
+
+        ``model_kind="laya"`` serves the GGUF with llama-server (/v1/systemone) instead of
+        the Python inference worker; both listen on 8080 and expose /health.
+        """
         image_pull_secret = os.environ.get("K8S_IMAGE_PULL_SECRET", "ecr-credentials")
         labels = {"app": "llm-inference", "model-id": model_id, "pod-name": pod_name}
+        region = os.environ.get("AWS_DEFAULT_REGION", "us-east-1")
+        spec_parts = (
+            _laya_server_spec(model_path, region) if model_kind == "laya" else _llm_worker_spec(model_path, region)
+        )
 
         log.info(
-            "create_pod: pod_name=%s model_id=%s namespace=%s image=%s "
+            "create_pod: pod_name=%s model_id=%s namespace=%s kind=%s images=%s "
             "model_path=%s pull_secret=%s labels=%s",
-            pod_name, model_id, namespace, image, model_path, image_pull_secret, labels,
+            pod_name, model_id, namespace, model_kind or "llm",
+            [c.image for c in spec_parts["containers"]], model_path, image_pull_secret, labels,
         )
 
         pod = k8s_client.V1Pod(
@@ -105,22 +179,7 @@ class K8sPodAdapter(PodLifecyclePort):
                 ],
                 affinity=K8sTrainingAdapter._worker_node_affinity(),
                 tolerations=[K8sTrainingAdapter._inference_toleration()],
-                containers=[
-                    k8s_client.V1Container(
-                        name="inference-worker",
-                        image=image,
-                        env=[
-                            k8s_client.V1EnvVar(name="GGUF_PATH", value=model_path),
-                            *_aws_secret_env(os.environ.get("AWS_DEFAULT_REGION", "us-east-1")),
-                        ],
-                        ports=[k8s_client.V1ContainerPort(container_port=8080)],
-                        readiness_probe=k8s_client.V1Probe(
-                            http_get=k8s_client.V1HTTPGetAction(path="/health", port=8080),
-                            initial_delay_seconds=10,
-                            period_seconds=5,
-                        ),
-                    )
-                ],
+                **spec_parts,
             ),
         )
         svc = k8s_client.V1Service(
@@ -278,6 +337,7 @@ class MockPodAdapter(PodLifecyclePort):
         model_id: str,
         model_path: str,
         namespace: str = "default",
+        model_kind: str = "",
     ) -> str:
         self._pods[pod_name] = "running"
         return pod_name

@@ -12,19 +12,7 @@ import { Input } from './ui/input'
 import { Label } from './ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import { Combobox } from './ui/combobox'
-
-const REMOTE_BACKEND_OPTIONS = ['k8s', 'kaggle', 'runpod', 'vastai'] as const
-
-const BASE_MODEL_OPTIONS = [
-  'HuggingFaceTB/SmolLM2-360M',
-  'HuggingFaceTB/SmolLM2-1.7B',
-  'Qwen/Qwen2.5-0.5B',
-  'Qwen/Qwen2.5-1.5B',
-  'microsoft/phi-2',
-  'google/gemma-2-2b',
-  'meta-llama/Llama-3.2-1B',
-  'TinyLlama/TinyLlama-1.1B-Chat-v1.0',
-]
+import { LAYA_BASE_MODEL_OPTIONS, LLM_BASE_MODEL_OPTIONS, backendOptionsFor, modelKindOf } from '@/lib/modelKinds'
 
 const schema = z.object({
   name:               z.string().trim().nullable(),
@@ -48,6 +36,7 @@ interface RunModalProps {
 }
 
 export function RunModal({ model, onClose }: RunModalProps) {
+  const isLaya = modelKindOf(model.base_model) === 'laya'
   const queryClient = useQueryClient()
 
   const { register, handleSubmit, control, watch } = useForm<FormValues>({
@@ -172,7 +161,7 @@ export function RunModal({ model, onClose }: RunModalProps) {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {REMOTE_BACKEND_OPTIONS.map(opt => (
+                        {backendOptionsFor(isLaya ? 'laya' : 'llm').map(opt => (
                           <SelectItem key={opt} value={opt}>{opt}</SelectItem>
                         ))}
                       </SelectContent>
@@ -205,13 +194,26 @@ export function RunModal({ model, onClose }: RunModalProps) {
               <Controller
                 name="base_model"
                 control={control}
-                render={({ field }) => (
-                  <Combobox
-                    value={field.value ?? ''}
-                    onChange={field.onChange}
-                    options={BASE_MODEL_OPTIONS}
-                  />
-                )}
+                render={({ field }) =>
+                  isLaya ? (
+                    <Select value={field.value ?? ''} onValueChange={field.onChange}>
+                      <SelectTrigger onBlur={field.onBlur} ref={field.ref} aria-label="Base model">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {LAYA_BASE_MODEL_OPTIONS.map(opt => (
+                          <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <Combobox
+                      value={field.value ?? ''}
+                      onChange={field.onChange}
+                      options={LLM_BASE_MODEL_OPTIONS}
+                    />
+                  )
+                }
               />
             </div>
 

@@ -17,6 +17,7 @@ RUN pip install --no-cache-dir \
     bitsandbytes>=0.43.0 \
     peft>=0.9.0 \
     sentencepiece>=0.2.0 \
+    laya>=0.7.1 \
     boto3 \
     runpod
 

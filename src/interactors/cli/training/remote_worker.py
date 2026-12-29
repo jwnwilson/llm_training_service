@@ -20,7 +20,8 @@ Train optional:   EPOCHS (default 1), PATIENCE (default 3), WARMUP_RATIO (defaul
 Eval required:    TRAINING_ARTIFACT_REF, EVAL_DATA_S3_KEY
 
 Export required:  CHECKPOINT_S3_PREFIX, GGUF_S3_KEY
-Export optional:  QUANTIZE (default Q4_K_M), LLAMA_CPP_DIR (default /llama.cpp)
+Export optional:  QUANTIZE (default Q4_K_M), LLAMA_CPP_DIR (default /llama.cpp),
+                  LLAMA_CPP_LAYA_DIR (default /llama.cpp-laya; converter for Laya checkpoints)
 """
 from __future__ import annotations
 
@@ -128,6 +129,7 @@ def _run_export(storage, run_id: str, prefix: str) -> None:
         gguf_s3_key=_require("GGUF_S3_KEY"),
         quantize=os.environ.get("QUANTIZE", "Q4_K_M"),
         llama_cpp_dir=Path(os.environ.get("LLAMA_CPP_DIR", "/llama.cpp")),
+        laya_converter_dir=Path(os.environ.get("LLAMA_CPP_LAYA_DIR", "/llama.cpp-laya")),
     )
     run_export(storage, config, Path(f"/tmp/export/{run_id.replace('/', '_')}"))
 

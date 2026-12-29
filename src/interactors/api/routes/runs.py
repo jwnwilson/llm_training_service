@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
+from domain.laya_models import LAYA_BACKENDS, is_laya_model, model_kind
 from domain.models import EvaluationData, PaginatedResponse, QualityReport, RunConfig, RunRecord, RunStatus, UserContext
 from domain.ports import DatasetStorePort, ModelStorePort, RunStorePort, StoragePort
 from interactors.api.auth import require_approved
@@ -401,6 +402,15 @@ async def trigger_run(
     if remote_backend == "local":
         remote_backend = ""
 
+    # Laya jobs write their checkpoint and laya_eval.json to the run's S3 prefix, which only
+    # the S3-backed job runners do; the Temporal worker itself has no torch/laya.
+    if is_laya_model(base_model) and remote_backend not in LAYA_BACKENDS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Laya models train on {', '.join(sorted(LAYA_BACKENDS))} "
+                   f"(got '{remote_backend or 'local'}'); a GPU backend such as runpod is recommended.",
+        )
+
     # Remote backends cannot fall back to a local data dir — require an explicit
     # dataset when skip_generate=True and train_data is a local-only default path.
     if remote_backend and skip_generate and body.train_dataset_id is None:
@@ -432,6 +442,7 @@ async def trigger_run(
         "skip_generate": skip_generate,
         "remote_backend": remote_backend or "local",
         "base_model": base_model,
+        "model_kind": model_kind(base_model),
         "num_train_samples": num_train_samples,
         "num_eval_samples": num_eval_samples,
         "train_data": train_data,
@@ -478,6 +489,8 @@ async def trigger_run(
             # storage paths rather than deriving a local-only data_dir+/train.jsonl path.
             train_data=train_data or "",
             eval_data=eval_data or "",
+            # Laya base models generate Laya rows, score held-out rows and pass the Laya gate.
+            model_kind="laya" if is_laya_model(base_model) else "",
             **({"train_size": num_train_samples} if num_train_samples is not None else {}),
             **({"eval_size": num_eval_samples} if num_eval_samples is not None else {}),
         )
@@ -637,6 +650,8 @@ async def export_run(
                 remote_run_id=body.remote_run_id,
                 checkpoint_path=f"data/workflow/{run_id}/checkpoint",
                 gguf_output=f"data/workflow/{run_id}/model.gguf",
+                # Re-exports of Laya runs must pass the same Laya gate as the training run.
+                model_kind="laya" if model.model_kind == "laya" else "",
             ),
             id=workflow_id,
             task_queue=TASK_QUEUE,

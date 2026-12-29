@@ -17,6 +17,7 @@ from temporalio.worker import Worker
 
 from interactors.temporal.activities import (
     EvalConfig,
+    EvalResult,
     LayaEvalConfig,
     configure_storage,
     evaluate_activity,
@@ -59,6 +60,7 @@ def _dry_run_patches(eval_passes: bool = True, k8s: MagicMock | None = None):
 
     return [
         patch("domain.train.dataset.generate", return_value=True),
+        patch("domain.train.dataset.generate_laya", return_value=True),
         patch("domain.train.trainer.train"),
         patch("domain.train.evaluate.load_hf_pipeline", return_value=MagicMock()),
         patch("domain.train.evaluate.infer_hf", return_value='{"action": "IDLE"}'),
@@ -548,11 +550,13 @@ def _k8s() -> MagicMock:
 
 
 def _recording_laya_eval(calls: list):
-    """Stand-in for laya_eval_activity: records the call; the storage mock supplies the file."""
+    """Records the call, then runs the real laya_eval_activity against the storage mock."""
+    from interactors.temporal.activities import laya_eval_activity
 
     @activity.defn(name="laya_eval_activity")
-    async def fake_laya_eval(config: LayaEvalConfig) -> None:
+    async def fake_laya_eval(config: LayaEvalConfig) -> EvalResult:
         calls.append(config.run_id)
+        return await laya_eval_activity(config)
 
     return fake_laya_eval
 
@@ -560,7 +564,7 @@ def _recording_laya_eval(calls: list):
 @pytest.mark.asyncio
 async def test_in_run_laya_export_runs_eval_then_exports_when_gate_passes():
     _laya_storage(_LAYA_EVAL_PASS)
-    _configure_mock_run_store()
+    run_store = _configure_mock_run_store()
     k8s = _k8s()
     eval_calls: list[str] = []
     activities = [a for a in _ACTIVITIES] + [_recording_laya_eval(eval_calls)]
@@ -569,23 +573,34 @@ async def test_in_run_laya_export_runs_eval_then_exports_when_gate_passes():
             patches = _dry_run_patches(eval_passes=True, k8s=k8s)
             for p in patches:
                 p.start()
+            import domain.train.dataset as dataset_mod
+            import domain.train.evaluate as evaluate_mod
             try:
                 result: PipelineResult = await env.client.execute_workflow(
                     TrainingPipelineWorkflow.run,
                     ExperimentConfig(
                         experiment_name="laya-pass", run_id="r1", train_size=10, eval_size=5, epochs=1,
-                        model_kind="laya", eval_data="dataset/x/eval.jsonl",
+                        model_kind="laya",
                     ),
                     id="test-laya-in-run-pass",
                     task_queue="test-queue",
                 )
+                laya_generated = dataset_mod.generate_laya.called
+                prompts_generated = dataset_mod.generate.called
+                smollm_eval_ran = evaluate_mod.evaluate.called
             finally:
                 for p in patches:
                     p.stop()
 
     assert eval_calls == ["r1"]
+    # Laya rows are generated and the Laya score replaces the SmolLM parse-rate eval.
+    assert laya_generated and not prompts_generated
+    assert not smollm_eval_ran
+    from domain.models import EvalOutcome
+    run_store.update_eval_result.assert_called_once_with("r1", 0.9, EvalOutcome.SUCCEEDED)
     k8s.submit.assert_called_once()
     assert result.gguf_path.path
+    assert result.passed
 
 
 @pytest.mark.asyncio
@@ -606,7 +621,7 @@ async def test_in_run_laya_export_is_blocked_when_gate_fails():
                         TrainingPipelineWorkflow.run,
                         ExperimentConfig(
                             experiment_name="laya-fail", run_id="r2", train_size=10, eval_size=5, epochs=1,
-                            model_kind="laya", eval_data="dataset/x/eval.jsonl",
+                            model_kind="laya",
                         ),
                         id="test-laya-in-run-fail",
                         task_queue="test-queue",

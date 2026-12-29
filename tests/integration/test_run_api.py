@@ -178,6 +178,58 @@ class TestTriggerRun:
         assert config.skip_generate == model.skip_generate
 
     @pytest.mark.asyncio
+    async def test_trigger_laya_model_runs_the_laya_pipeline(self, client_with_model):
+        c, model, run_store = client_with_model
+        connect_mock, mock_wf_client = self._connect_mock()
+
+        with (
+            patch("temporalio.client.Client.connect", connect_mock),
+            patch("pathlib.Path.mkdir"),
+        ):
+            resp = await c.post(
+                "/api/runs/trigger",
+                json={"model_id": model.id, "base_model": "laya-typed-decisions", "remote_backend": "runpod"},
+            )
+
+        assert resp.status_code == 202
+        config = mock_wf_client.start_workflow.call_args[0][1]
+        assert config.model == "laya-typed-decisions"
+        assert config.model_kind == "laya"
+        assert config.remote_backend == "runpod"
+        run = run_store.get(resp.json()["run_id"])
+        assert run.training_config["model_kind"] == "laya"
+
+    @pytest.mark.asyncio
+    async def test_trigger_llm_model_keeps_the_llm_pipeline(self, client_with_model):
+        c, model, run_store = client_with_model
+        connect_mock, mock_wf_client = self._connect_mock()
+
+        with (
+            patch("temporalio.client.Client.connect", connect_mock),
+            patch("pathlib.Path.mkdir"),
+        ):
+            resp = await c.post("/api/runs/trigger", json={"model_id": model.id})
+
+        assert resp.status_code == 202
+        assert mock_wf_client.start_workflow.call_args[0][1].model_kind == ""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("backend", ["local", "kaggle", "ssh"])
+    async def test_trigger_laya_model_rejects_backends_that_cannot_train_it(self, client_with_model, backend):
+        c, model, run_store = client_with_model
+        connect_mock, mock_wf_client = self._connect_mock()
+
+        with patch("temporalio.client.Client.connect", connect_mock):
+            resp = await c.post(
+                "/api/runs/trigger",
+                json={"model_id": model.id, "base_model": "laya", "remote_backend": backend},
+            )
+
+        assert resp.status_code == 422
+        assert "runpod" in resp.json()["detail"]
+        mock_wf_client.start_workflow.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_trigger_uses_train_dataset_key_for_eval_when_eval_dataset_id_omitted(
         self, client_with_model_and_dataset
     ):

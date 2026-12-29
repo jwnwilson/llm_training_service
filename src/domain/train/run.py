@@ -131,22 +131,20 @@ def run(
 
     # 4. Train — lazy import keeps heavy deps out of module-load time
     try:
-        from domain.train.trainer import train
-        log.info("starting training  model=%s  epochs=%d", config.model, config.epochs)
-        train(
-            model=config.model,
-            train_data=str(train_path),
-            output_dir=str(checkpoint_dir),
-            epochs=config.epochs,
-            patience=config.patience,
-            warmup_ratio=config.warmup_ratio,
-            progress_path=str(progress_path),
-            # Map the trainer's 0→1 step progress into the run's overall band so
-            # the reported fraction stays monotonic between the surrounding phase
-            # writes: 0.15 (data downloaded) → 0.90 (uploading checkpoint).
-            progress_floor=0.15,
-            progress_span=0.75,
-        )
+        from domain.laya_models import is_laya_model
+
+        if is_laya_model(config.model):
+            from domain.train.laya_trainer import train_laya
+            log.info("starting Laya fine-tune  base=%s  epochs=%d", config.model, config.epochs)
+            train_laya(
+                train_data=train_path,
+                base_model=config.model,
+                output_dir=checkpoint_dir,
+                epochs=config.epochs,
+                progress_path=progress_path,
+            )
+        else:
+            _train_causal_lm(config, train_path, checkpoint_dir, progress_path)
         log.info("training complete  checkpoint=%s", checkpoint_dir)
     except Exception as exc:
         log.error("training failed: %s", exc, exc_info=True)
@@ -155,6 +153,32 @@ def run(
     finally:
         poller.stop()
 
+    _upload_checkpoint(storage, prefix, checkpoint_dir, config.run_id)
+
+
+def _train_causal_lm(config: TrainRunConfig, train_path: Path, checkpoint_dir: Path, progress_path: Path) -> None:
+    """Fine-tune a HuggingFace causal LM (SmolLM etc.) into ``checkpoint_dir``."""
+    from domain.train.trainer import train
+
+    log.info("starting training  model=%s  epochs=%d", config.model, config.epochs)
+    train(
+        model=config.model,
+        train_data=str(train_path),
+        output_dir=str(checkpoint_dir),
+        epochs=config.epochs,
+        patience=config.patience,
+        warmup_ratio=config.warmup_ratio,
+        progress_path=str(progress_path),
+        # Map the trainer's 0→1 step progress into the run's overall band so
+        # the reported fraction stays monotonic between the surrounding phase
+        # writes: 0.15 (data downloaded) → 0.90 (uploading checkpoint).
+        progress_floor=0.15,
+        progress_span=0.75,
+    )
+
+
+def _upload_checkpoint(storage: StoragePort, prefix: str, checkpoint_dir: Path, run_id: str) -> None:
+    """Upload the finished checkpoint to ``{prefix}/checkpoint/`` and mark the run done."""
     storage.write_bytes(
         f"{prefix}/progress.json",
         json.dumps({"fraction": 0.9, "detail": "uploading checkpoint"}).encode(),
@@ -178,4 +202,4 @@ def run(
         json.dumps({"fraction": 1.0, "detail": "done"}).encode(),
     )
     storage.write_bytes(f"{prefix}/status.txt", b"done")
-    log.info("run complete  run_id=%s", config.run_id)
+    log.info("run complete  run_id=%s", run_id)

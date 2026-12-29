@@ -10,9 +10,11 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport
 
-from domain.models import Action, InferenceInstance, InferenceInstanceConfig, InferenceStatus
+from datetime import datetime, timezone
+
+from domain.models import Action, InferenceInstance, InferenceInstanceConfig, InferenceStatus, TrainingModel
 from interactors.api.app import app
-from interactors.api.deps import get_inference_store, get_pod_adapter
+from interactors.api.deps import get_inference_store, get_model_store, get_pod_adapter
 
 _INFER_PAYLOAD = {
     "scene": {"objects": [{"id": "bowl-1", "type": "bowl", "distance": 1.0}], "tick": 1},
@@ -25,6 +27,23 @@ _VALID_CONFIG = {
     "pod_namespace": "default",
     "idle_timeout_minutes": 60,
 }
+
+
+_BASE_MODEL = {"value": "HuggingFaceTB/SmolLM2-360M"}
+
+
+@pytest.fixture(autouse=True)
+def model_store():
+    """Every instance serves model "my-model"; tests switch its base model to make it Laya."""
+    _BASE_MODEL["value"] = "HuggingFaceTB/SmolLM2-360M"
+    now = datetime.now(timezone.utc)
+    store = MagicMock()
+    store.get.side_effect = lambda model_id: TrainingModel(
+        id=model_id, name="m", base_model=_BASE_MODEL["value"], created_at=now, updated_at=now,
+    )
+    app.dependency_overrides[get_model_store] = lambda: store
+    yield store
+    app.dependency_overrides.pop(get_model_store, None)
 
 
 def _make_store(instances: list[InferenceInstance] | None = None):
@@ -486,3 +505,50 @@ class TestUnauthenticated:
         c, *_ = client
         resp = await c.post("/api/inferences/some-id/infer", json=_INFER_PAYLOAD)
         assert resp.status_code in (401, 403)
+
+
+class TestLayaInstances:
+    """Instances of Laya models run llama-server and answer through LayaInferenceAdapter."""
+
+    @pytest.mark.asyncio
+    async def test_start_creates_a_laya_pod_for_laya_models(self, client):
+        c, store, pod, _ = client
+        _BASE_MODEL["value"] = "laya-typed-decisions"
+        inst_id = (await c.post("/api/inferences", json=_VALID_CONFIG)).json()["id"]
+
+        resp = await c.post(f"/api/inferences/{inst_id}/start")
+        await asyncio.sleep(0)  # let the background create_pod task run
+
+        assert resp.status_code == 200
+        assert pod.create_pod.call_args.kwargs["model_kind"] == "laya"
+
+    @pytest.mark.asyncio
+    async def test_start_creates_a_worker_pod_for_llms(self, client):
+        c, store, pod, _ = client
+        inst_id = (await c.post("/api/inferences", json=_VALID_CONFIG)).json()["id"]
+
+        await c.post(f"/api/inferences/{inst_id}/start")
+        await asyncio.sleep(0)
+
+        assert pod.create_pod.call_args.kwargs["model_kind"] == ""
+
+    @pytest.mark.asyncio
+    async def test_infer_asks_the_laya_pod_and_returns_its_answer(self, client):
+        c, store, pod, instances = client
+        _BASE_MODEL["value"] = "laya"
+        inst_id = (await c.post("/api/inferences", json=_VALID_CONFIG)).json()["id"]
+        instances[inst_id] = instances[inst_id].model_copy(
+            update={"status": InferenceStatus.AVAILABLE, "pod_name": "inference-abc", "pod_namespace": "default"}
+        )
+        answer = {"answers": {"action": {"choice": "EAT", "probabilities": {"EAT": 0.8, "IDLE": 0.2}}}}
+
+        with patch("adapters.inference_laya.httpx.Client") as mock_client_cls:
+            mock_client_cls.return_value.post.return_value.json.return_value = answer
+            resp = await c.post(f"/api/inferences/{inst_id}/infer", json=_INFER_PAYLOAD)
+
+        assert resp.status_code == 200
+        assert resp.json()["action"] == "EAT"
+        assert resp.json()["target_object_id"] == "bowl-1"
+        url = mock_client_cls.return_value.post.call_args.args[0]
+        assert url == "http://inference-abc.default.svc.cluster.local:8080/v1/systemone"
+

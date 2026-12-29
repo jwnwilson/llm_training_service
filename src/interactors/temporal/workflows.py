@@ -99,6 +99,34 @@ class TrainingPipelineWorkflow:
         """Signal received when a caller marks this workflow as externally failed."""
         self._failed = True
 
+    async def _evaluate(self, config: ExperimentConfig, result: PipelineResult) -> tuple[float, str]:
+        """Run the causal-LM eval job; failures are non-fatal and keep the checkpoint."""
+        try:
+            result.eval_result = await workflow.execute_activity(
+                evaluate_activity,
+                EvalConfig(
+                    checkpoint=result.checkpoint.path,
+                    eval_data=result.dataset_paths.eval,
+                    artifact_run_id=result.checkpoint.run_id,
+                    remote_backend=result.checkpoint.remote_backend,
+                    output_dir=config.output_dir,
+                    run_id=config.run_id,
+                ),
+                start_to_close_timeout=timedelta(minutes=30),
+                heartbeat_timeout=timedelta(minutes=5),
+                retry_policy=_RETRY,
+            )
+            return result.eval_result.valid_pct, ("succeeded" if result.eval_result.passed else "failed")
+        except Exception as eval_exc:
+            if is_cancelled_exception(eval_exc):
+                raise   # propagate cancellation — do not absorb it as an eval failure
+            workflow.logger.warning(
+                "experiment=%s eval failed (non-fatal) — checkpoint preserved: %s",
+                config.experiment_name, eval_exc,
+                exc_info=True,
+            )
+            return 0.0, "failed"
+
     @workflow.run
     async def run(self, config: ExperimentConfig) -> PipelineResult:
         workflow.logger.info(
@@ -139,6 +167,7 @@ class TrainingPipelineWorkflow:
                         # S3 — upload generated files immediately so the remote job finds them.
                         upload_to_storage=bool(config.remote_backend),
                         run_id=config.run_id,
+                        model_kind=config.model_kind,
                     ),
                     start_to_close_timeout=timedelta(minutes=30),
                     heartbeat_timeout=timedelta(minutes=2),
@@ -182,34 +211,19 @@ class TrainingPipelineWorkflow:
                     retry_policy=_RETRY,
                 )
 
-            eval_valid_pct = 0.0
-            eval_outcome_value = "failed"   # pessimistic default
-
-            try:
+            if config.model_kind == "laya":
+                # The Laya training job scores its checkpoint on held-out rows and writes
+                # laya_eval.json beside it; the SmolLM eval job (parse rate) does not apply.
                 result.eval_result = await workflow.execute_activity(
-                    evaluate_activity,
-                    EvalConfig(
-                        checkpoint=result.checkpoint.path,
-                        eval_data=result.dataset_paths.eval,
-                        artifact_run_id=result.checkpoint.run_id,
-                        remote_backend=result.checkpoint.remote_backend,
-                        output_dir=config.output_dir,
-                        run_id=config.run_id,
-                    ),
-                    start_to_close_timeout=timedelta(minutes=30),
-                    heartbeat_timeout=timedelta(minutes=5),
-                    retry_policy=_RETRY,
+                    laya_eval_activity,
+                    LayaEvalConfig(run_id=config.run_id),
+                    start_to_close_timeout=timedelta(minutes=5),
+                    retry_policy=_NO_RETRY,
                 )
                 eval_valid_pct = result.eval_result.valid_pct
                 eval_outcome_value = "succeeded" if result.eval_result.passed else "failed"
-            except Exception as eval_exc:
-                if is_cancelled_exception(eval_exc):
-                    raise   # propagate cancellation — do not absorb it as an eval failure
-                workflow.logger.warning(
-                    "experiment=%s eval failed (non-fatal) — checkpoint preserved: %s",
-                    config.experiment_name, eval_exc,
-                    exc_info=True,
-                )
+            else:
+                eval_valid_pct, eval_outcome_value = await self._evaluate(config, result)
 
             result.eval_outcome = eval_outcome_value
             result.passed = (eval_outcome_value == "succeeded")
@@ -220,15 +234,6 @@ class TrainingPipelineWorkflow:
                     args=[config.run_id, eval_valid_pct, eval_outcome_value],
                     start_to_close_timeout=timedelta(minutes=5),
                     retry_policy=_RETRY,
-                )
-
-            # ── LAYA EVAL (Laya models only): writes laya_eval.json for the export gate ──
-            if config.model_kind == "laya":
-                await workflow.execute_activity(
-                    laya_eval_activity,
-                    LayaEvalConfig(run_id=config.run_id, eval_key=config.eval_data),
-                    start_to_close_timeout=timedelta(hours=1),
-                    retry_policy=_NO_RETRY,
                 )
 
             # ── EXPORT (always runs after training succeeds) ──────────────────

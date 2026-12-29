@@ -4,9 +4,10 @@ from datetime import datetime
 from enum import Enum
 from typing import Annotated, Generic, Literal, TypeVar, Union
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
 
 from domain.actions import Action
+from domain.laya_models import ModelKind, model_kind as _model_kind
 
 T = TypeVar("T")
 
@@ -156,6 +157,12 @@ class TrainingModel(TrainingModelConfig):
     id: str
     created_at: datetime
     updated_at: datetime
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def model_kind(self) -> ModelKind:
+        """``laya`` for Laya decision models, ``llm`` for causal LMs; follows the base model."""
+        return _model_kind(self.base_model)
 
 
 class RunStatus(str, Enum):
