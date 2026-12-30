@@ -19,6 +19,9 @@ K8S_DIR="$SCRIPT_DIR/k8s"
 echo "=== 1. Provision AWS resources ==="
 cd "$TERRAFORM_DIR"
 terraform init -input=false
+# DNS points at the cluster's tunnel
+TF_VAR_vps_ip=$(kubectl get configmap -n frp frp-server -o jsonpath='{.data.address}')
+export TF_VAR_vps_ip
 terraform apply -input=false -auto-approve \
   -var="github_repo=$GITHUB_REPO"
 

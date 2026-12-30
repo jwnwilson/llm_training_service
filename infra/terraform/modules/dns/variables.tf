@@ -5,7 +5,7 @@ variable "zone_name" {
 }
 
 variable "vps_ip" {
-  description = "Public IP of the VPS / inlets exit node"
+  description = "Public IP of the cluster's tunnel"
   type        = string
 }
 

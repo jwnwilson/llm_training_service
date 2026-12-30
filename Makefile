@@ -295,11 +295,14 @@ tf-setup: ## One-time bootstrap: create S3 state bucket + DynamoDB lock table, t
 tf-init: ## Initialise Terraform working directory
 	set -a && . ./.env && set +a && terraform -chdir=$(TF_DIR) init
 
+# Terraform points DNS at the cluster's tunnel, so ask the cluster for its address
+TUNNEL_IP = TF_VAR_vps_ip=$$(kubectl get configmap -n frp frp-server -o jsonpath='{.data.address}') && export TF_VAR_vps_ip
+
 tf-plan: ## Preview infrastructure changes  (GITHUB_REPO=owner/repo to override)
-	set -a && . ./.env && set +a && terraform -chdir=$(TF_DIR) plan -var="github_repo=$(GITHUB_REPO)"
+	set -a && . ./.env && set +a && $(TUNNEL_IP) && terraform -chdir=$(TF_DIR) plan -var="github_repo=$(GITHUB_REPO)"
 
 tf-apply: ## Apply infrastructure changes  (GITHUB_REPO=owner/repo to override)
-	set -a && . ./.env && set +a && terraform -chdir=$(TF_DIR) apply -var="github_repo=$(GITHUB_REPO)"
+	set -a && . ./.env && set +a && $(TUNNEL_IP) && terraform -chdir=$(TF_DIR) apply -var="github_repo=$(GITHUB_REPO)"
 
 k8s-apply-secrets: ## Apply gitignored k8s secret files to the cluster  (KUBECONFIG to override)
 	kubectl --kubeconfig $(KUBECONFIG) apply \

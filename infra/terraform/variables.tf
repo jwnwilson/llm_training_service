@@ -28,7 +28,11 @@ variable "s3_bucket" {
 }
 
 variable "vps_ip" {
-  description = "Public IP of the VPS / inlets exit node — used for the llm-api DNS A record"
+  description = "Public IP of the cluster's tunnel, used for the llm-api and temporal DNS records. Has no default, so an old address can't be used by mistake"
   type        = string
-  default     = "104.248.160.76"
+
+  validation {
+    condition     = can(cidrnetmask("${var.vps_ip}/32"))
+    error_message = "vps_ip must be the tunnel's IPv4 address. Use make tf-plan or make tf-apply, which read it from the cluster."
+  }
 }
