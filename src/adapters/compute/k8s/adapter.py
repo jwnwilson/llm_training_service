@@ -62,7 +62,7 @@ def _aws_secret_env(region: str) -> list:
 # ---------------------------------------------------------------------------
 
 # Upstream llama.cpp server (multi-arch, build b13741): serves Laya GGUFs on /v1/systemone.
-# Same pin as infra/k8s/laya/deployment.yaml; override with LAYA_SERVER_IMAGE.
+# Override with LAYA_SERVER_IMAGE.
 DEFAULT_LAYA_SERVER_IMAGE = (
     "ghcr.io/ggml-org/llama.cpp@sha256:f4f011fbe563d864a1cac994d9f12962c58ce6b2cc62eaf75da758a85e2fb6b2"
 )
