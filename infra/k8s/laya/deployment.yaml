@@ -75,6 +75,11 @@ spec:
             - "8080"
             - -c
             - "2048"
+            # Decision models take the whole input in one physical batch (default 512 is too small).
+            - -b
+            - "2048"
+            - -ub
+            - "2048"
             - --threads
             - "4"
           ports:

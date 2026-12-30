@@ -43,7 +43,7 @@ def test_posts_state_and_available_options_to_systemone() -> None:
     _adapter(handler).infer(_request([SceneObject(id="b1", type="bowl", distance=2.0)]))
     assert seen["path"] == "/v1/systemone"
     assert set(seen["body"]["questions"]["action"]["criteria"]) >= {"EAT", "DRINK", "IDLE", "EXPLORE"}
-    assert seen["body"]["state"]["stats"]["hunger"] == pytest.approx(0.9)
+    assert seen["body"]["state"]["needs"]["hunger"] == pytest.approx(0.9)
 
 
 def test_top_option_maps_to_nearest_target() -> None:

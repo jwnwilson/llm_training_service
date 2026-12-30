@@ -111,7 +111,12 @@ def _laya_server_spec(model_path: str, region: str) -> dict:
     server = k8s_client.V1Container(
         name="laya-server",
         image=os.environ.get("LAYA_SERVER_IMAGE", DEFAULT_LAYA_SERVER_IMAGE),
-        args=["-m", _LAYA_MODEL_PATH, "--host", "0.0.0.0", "--port", "8080", "-c", "2048", "--threads", "4"],
+        # A decision model must take its whole input in one physical batch; llama-server's
+        # default of 512 rejects longer state + question inputs ("input is too large").
+        args=[
+            "-m", _LAYA_MODEL_PATH, "--host", "0.0.0.0", "--port", "8080",
+            "-c", "2048", "-b", "2048", "-ub", "2048", "--threads", "4",
+        ],
         ports=[k8s_client.V1ContainerPort(container_port=8080)],
         volume_mounts=[volume_mount],
         readiness_probe=_health_probe(5),
