@@ -83,32 +83,22 @@ def _needs(request: InferenceRequest) -> list[dict[str, Any]]:
 
 
 def state_from_request(request: InferenceRequest) -> dict[str, Any]:
-    """Serialise the pet's needs, stats and scene as the Laya state.
+    """The facts the pet's decision rests on, already compared, as the Laya state.
 
-    Derived fields come first so they survive if the state is ever truncated.
+    Kept deliberately short: the encoder's cost grows with input length (a 600-token state
+    took ~8 s per decision on CPU), and raw stats/object lists are what the model was bad at
+    reading anyway. The target object is chosen in code (nearest of the right type), so the
+    state does not list objects individually.
     """
     needs = _needs(request)
     top = needs[0]
-    nearest: dict[str, dict[str, Any]] = {}
-    for o in sorted(request.scene.objects, key=lambda o: o.distance):
-        nearest.setdefault(o.type, {"id": o.id, "distance": round(o.distance, 1)})
-    stats = request.pet_stats
     return {
         "most_urgent_need": top["need"] if top["urgent"] else "none",
-        "most_urgent_need_can_be_met_here": bool(top["urgent"] and top["can_be_met_here"]),
-        "needs_ranked": needs,
-        "nearest": nearest,
-        "stats": {
-            "hunger": stats.hunger,
-            "boredom": stats.boredom,
-            "social": stats.social,
-            "toilet": stats.toilet,
-            "tiredness": stats.tiredness,
-        },
-        "scene": [
-            {"id": o.id, "type": o.type, "distance": o.distance}
-            for o in sorted(request.scene.objects, key=lambda o: o.distance)
-        ],
+        "can_act_on_it": bool(top["urgent"] and top["can_be_met_here"]),
+        "needs": {n["need"]: n["level"] for n in needs},
+        "urgent_needs": [n["need"] for n in needs if n["urgent"]],
+        "needs_met_here": [n["need"] for n in needs if n["can_be_met_here"]],
+        "objects_here": sorted({o.type for o in request.scene.objects}),
     }
 
 

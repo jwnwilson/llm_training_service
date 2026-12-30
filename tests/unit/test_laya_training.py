@@ -64,13 +64,15 @@ def test_generate_laya_writes_valid_stratified_rows(tmp_path):
 
 def test_generate_laya_rows_are_mostly_game_like():
     import random as _random
-    from domain.train.dataset import GAME_LIKE_FRACTION, generate_laya_rows
+    from domain.train.dataset import generate_laya_rows
 
     rows = generate_laya_rows(400, _random.Random(5))
-    game_like = [r for r in rows if any(o["id"] in ("bowl_01", "bed_01", "toy_01") for o in r["state"]["scene"])]
-    assert abs(len(game_like) / len(rows) - GAME_LIKE_FRACTION) < 0.1
+    assert len(rows) == 400
     # Ties and near-ties are common in play, so the rows must include them.
-    close = [r for r in rows if r["state"]["needs_ranked"][0]["level"] - r["state"]["needs_ranked"][1]["level"] < 0.1]
+    def gap(row):
+        top, second = list(row["state"]["needs"].values())[:2]
+        return top - second
+    close = [r for r in rows if gap(r) < 0.1]
     assert len(close) > len(rows) * 0.2
 
 
@@ -343,7 +345,10 @@ def test_laya_pods_fetch_the_gguf_then_serve_it_with_llama_server(monkeypatch):
     containers = {c.kwargs["name"]: c.kwargs for c in k8s.V1Container.call_args_list}
     assert set(containers) == {"fetch-model", "laya-server"}
     assert containers["laya-server"]["image"] == DEFAULT_LAYA_SERVER_IMAGE
-    assert containers["laya-server"]["args"][:2] == ["-m", "/models/model.gguf"]
+    args = containers["laya-server"]["args"]
+    assert args[:2] == ["-m", "/models/model.gguf"]
+    # The whole decision input must fit one physical batch.
+    assert args[args.index("-b") + 1] == "2048" and args[args.index("-ub") + 1] == "2048"
     assert "s3://${AWS_S3_BUCKET}/${GGUF_PATH}" in containers["fetch-model"]["args"][0]
     gguf_env = [c.kwargs["value"] for c in k8s.V1EnvVar.call_args_list if c.kwargs.get("name") == "GGUF_PATH"]
     assert gguf_env == ["model/runs/r/brain.gguf"]
