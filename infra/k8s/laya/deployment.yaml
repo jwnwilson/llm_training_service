@@ -65,7 +65,7 @@ spec:
               mountPath: /models
       containers:
         - name: llama-server
-          image: ghcr.io/ggml-org/llama.cpp@sha256:5ade354692800aee8e0892f0652f2c23dd14aa098409d7b9339a681576fb7f9f
+          image: ghcr.io/ggml-org/llama.cpp@sha256:f4f011fbe563d864a1cac994d9f12962c58ce6b2cc62eaf75da758a85e2fb6b2
           args:
             - -m
             - /models/laya.gguf
