@@ -414,7 +414,6 @@ jobs:
         run: |
           kubectl rollout status deployment/llm-api --timeout=600s
           kubectl rollout status deployment/temporal-worker --timeout=600s
-          kubectl rollout status deployment/laya-server --timeout=600s
 
       # - name: Sync Route53 DNS to current inlets exit-node IP
       #   run: |

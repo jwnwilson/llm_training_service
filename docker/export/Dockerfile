@@ -43,7 +43,8 @@ RUN cmake -S /llama.cpp -B /llama.cpp/build \
 # ── Stage 1b: Laya GGUF converter ──────────────────────────────────────────
 # Laya decision checkpoints (laya.train.finetune) need a much newer converter than the
 # tag above. Pinned to the revision of the llama.cpp server image that serves Laya
-# (b13741, infra/k8s/laya/deployment.yaml) so exported GGUFs match the server reading them.
+# (b13741, DEFAULT_LAYA_SERVER_IMAGE in src/adapters/compute/k8s/adapter.py) so exported
+# GGUFs match the server that serves them.
 # Python only: the converter writes q8_0 directly, so nothing is compiled.
 FROM python:3.12-slim AS laya-converter
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
